@@ -106,6 +106,9 @@ dialog.sheet[open] { animation: rise 0.18s ease-out; }
 @keyframes rise { from { transform: translateY(24px); opacity: 0.6; } }
 @media (prefers-reduced-motion: reduce) { dialog.sheet[open] { animation: none; } }
 .grab { width: 40px; height: 4px; border-radius: 2px; background: var(--line); margin: 0 auto 14px; }
+/* the notice and its Desfazer share one row, outside the buttons, so no button moves when Desfazer appears */
+.inbox-notice { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.inbox-notice .btn { flex: none; }
 .sheet-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
 .icon-btn { background: none; border: 1px solid var(--line); color: var(--muted); border-radius: 999px; width: 44px; height: 44px; display: grid; place-items: center; }
 .amount { display: flex; align-items: baseline; justify-content: center; gap: 8px; padding: 18px 0 20px; }
@@ -421,7 +424,7 @@ dialog.sheet[open] { animation: rise 0.18s ease-out; }
 .split-total.over { color: var(--over); }
 
 /* ---------- the Caixa sheet, line after line ---------- */
-.sheet .inbox-notice:empty { margin: 0; } /* the live region stays mounted, empty until a decision */
+.sheet .inbox-notice .meta:empty { margin: 0; } /* the live region stays mounted, empty until a decision */
 .sheet .actions > .meta { margin: 0; }
 /* on a desktop the sheet is a 440px panel on the right: the message centers on the page beside it, not under its edge */
 @media (min-width: 900px) { dialog .toast-region { right: 454px; } }

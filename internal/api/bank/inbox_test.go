@@ -264,6 +264,38 @@ func TestInboxChangesNotifyOtherMembers(t *testing.T) {
 
 // ---- review in bulk ----
 
+// idsOf lists the ids of the lines, the way the page sends the lines it counted.
+func idsOf(list []inboxItem) []int64 {
+	ids := make([]int64, len(list))
+	for i, it := range list {
+		ids[i] = it.ID
+	}
+	return ids
+}
+
+func TestBulkCallsTouchOnlyTheLinesTheyWereGiven(t *testing.T) {
+	app := apitest.New(t)
+	ana := app.Register("Ana", "ana@example.com")
+	acc := newAccount(t, ana, "Conta")
+	typeIn(t, ana, 4890, "2026-10-01")
+	apitest.ImportFile(t, ana, acc.ID, monthStatement, 200)
+	seen := idsOf(pending(t, ana))
+	// another statement comes in after the page counted the lines
+	typeIn(t, ana, 1000, "2026-10-09")
+	apitest.ImportFile(t, ana, acc.ID, apitest.OfxRows("20261009|-10.00|L1|ALMOCO", "20261009|-7.00|L2|PADARIA"), 200)
+
+	var linked struct{ Matched int }
+	ana.Do("POST", ana.WPath("/inbox/match-suggested"), map[string]any{"ids": seen}, 200, &linked)
+	var ignored struct{ Ignored []int64 }
+	ana.Do("POST", ana.WPath("/inbox/ignore-unsuggested"), map[string]any{"ids": seen}, 200, &ignored)
+	if linked.Matched != 1 || len(ignored.Ignored) != 2 {
+		t.Fatalf("matched %d, ignored %v: want 1 and the 2 unsuggested lines that were seen", linked.Matched, ignored.Ignored)
+	}
+	if left := pending(t, ana); len(left) != 2 || !findAny(left, "ALMOCO") || !findAny(left, "PADARIA") {
+		t.Fatalf("lines imported later must stay pending: %+v", left)
+	}
+}
+
 // typeIn creates a transaction by hand, the way a person types one in before importing the statement.
 func typeIn(t *testing.T, c *apitest.Client, cents int64, date string) ledger.Transaction {
 	t.Helper()
@@ -282,7 +314,7 @@ func TestMatchSuggestedLinksEveryLookAlike(t *testing.T) {
 	apitest.ImportFile(t, ana, newAccount(t, ana, "Conta").ID, monthStatement, 200)
 
 	var got struct{ Matched int }
-	ana.Do("POST", ana.WPath("/inbox/match-suggested"), map[string]any{}, 200, &got)
+	ana.Do("POST", ana.WPath("/inbox/match-suggested"), map[string]any{"ids": idsOf(pending(t, ana))}, 200, &got)
 	if got.Matched != 2 {
 		t.Fatalf("matched %d, want 2", got.Matched)
 	}
@@ -310,7 +342,7 @@ func TestMatchSuggestedSkipsATransactionAlreadyLinked(t *testing.T) {
 	ana.Do("POST", ana.WPath("/inbox/%d/match", other.ID), map[string]any{"transactionId": typed.ID}, 204, nil)
 
 	var got struct{ Matched int }
-	ana.Do("POST", ana.WPath("/inbox/match-suggested"), map[string]any{}, 200, &got)
+	ana.Do("POST", ana.WPath("/inbox/match-suggested"), map[string]any{"ids": idsOf(pending(t, ana))}, 200, &got)
 	if got.Matched != 0 {
 		t.Fatalf("matched %d, want 0", got.Matched)
 	}
@@ -328,7 +360,7 @@ func TestIgnoreUnsuggestedLeavesSuggestedLines(t *testing.T) {
 	salary := findByDescription(t, pending(t, ana), "SALARIO")
 
 	var got struct{ Ignored []int64 }
-	ana.Do("POST", ana.WPath("/inbox/ignore-unsuggested"), map[string]any{}, 200, &got)
+	ana.Do("POST", ana.WPath("/inbox/ignore-unsuggested"), map[string]any{"ids": idsOf(pending(t, ana))}, 200, &got)
 	if !slices.Equal(got.Ignored, []int64{uber.ID, salary.ID}) && !slices.Equal(got.Ignored, []int64{salary.ID, uber.ID}) {
 		t.Fatalf("ignored %v, want the uber and salary lines", got.Ignored)
 	}
@@ -365,6 +397,24 @@ func TestRestoreBringsIgnoredLinesBack(t *testing.T) {
 		t.Fatal("another wallet's line came back")
 	}
 
-	ids := make([]int64, 1001)
+	ids := make([]int64, 5001)
 	ana.Do("POST", ana.WPath("/inbox/restore"), map[string]any{"ids": ids}, 400, nil)
+}
+
+func TestBulkCallsNeverTouchAnotherWallet(t *testing.T) {
+	app := apitest.New(t)
+	ana := app.Register("Ana", "ana@example.com")
+	bia := app.Register("Bia", "bia@example.com")
+	typeIn(t, bia, 4890, "2026-10-01")
+	apitest.ImportFile(t, bia, newAccount(t, bia, "Conta").ID, monthStatement, 200)
+	biaIDs := idsOf(pending(t, bia))
+
+	// Ana sends Bia's line ids to her own wallet's bulk routes
+	var linked struct{ Matched int }
+	ana.Do("POST", ana.WPath("/inbox/match-suggested"), map[string]any{"ids": biaIDs}, 200, &linked)
+	var ignored struct{ Ignored []int64 }
+	ana.Do("POST", ana.WPath("/inbox/ignore-unsuggested"), map[string]any{"ids": biaIDs}, 200, &ignored)
+	if linked.Matched != 0 || len(ignored.Ignored) != 0 || len(pending(t, bia)) != 3 {
+		t.Fatalf("matched %d, ignored %v, Bia has %d pending: another wallet's lines were touched", linked.Matched, ignored.Ignored, len(pending(t, bia)))
+	}
 }

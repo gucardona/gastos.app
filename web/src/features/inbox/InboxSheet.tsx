@@ -18,7 +18,7 @@ const monthName = (iso: string) => (iso.slice(0, 4) === today().slice(0, 4) ? mo
 
 /** Says where an accepted line counts: a card purchase in its invoice's month, anything else in its own month. */
 export const acceptedIn = (t: Pick<Transaction, "date" | "invoiceDue">) =>
-  t.invoiceDue ? `Lançado na fatura de ${monthName(t.invoiceDue)}` : `Lançado em ${monthName(t.date)}`;
+  t.invoiceDue ? `Lançado na fatura que vence em ${monthName(t.invoiceDue)}` : `Lançado em ${monthName(t.date)}`;
 
 type Done = (message: string, ignored?: boolean) => void;
 
@@ -33,8 +33,10 @@ export function InboxSheet({ item, notice = "", left, onDone, onSkip, onUndo, on
   return (
     <Sheet open={item !== null} onClose={onClose} label="Decidir linha do extrato">
       {/* outside the keyed form, so it stays mounted and is announced when the next line comes in */}
-      <p className="meta inbox-notice" role="status">{notice}</p>
-      {onUndo && <button type="button" className="btn ghost" onClick={onUndo}>Desfazer</button>}
+      <div className="inbox-notice">
+        <p className="meta" role="status">{notice}</p>
+        {onUndo && <button type="button" className="btn ghost" onClick={onUndo}>Desfazer</button>}
+      </div>
       {item && <InboxForm key={item.id} item={item} left={left} advanced={notice !== ""} onDone={onDone} onSkip={onSkip} onClose={onClose} />}
     </Sheet>
   );

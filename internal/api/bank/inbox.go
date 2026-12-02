@@ -278,18 +278,22 @@ func (s *Handler) acceptSuggested(w http.ResponseWriter, r *http.Request) error 
 	return nil
 }
 
-// matchSuggested links every pending line to the transaction suggested for it, when that transaction is
-// still in the wallet and no other line is linked to it. Lines it cannot link stay pending.
+// matchSuggested links each of the given pending lines to the transaction suggested for it, when that transaction
+// is still in the wallet and no other line is linked to it. Lines it cannot link stay pending.
 func (s *Handler) matchSuggested(w http.ResponseWriter, r *http.Request) error {
 	ctx, walletID := r.Context(), httpx.WalletIDFrom(r.Context())
+	list, err := decodeIDs(w, r)
+	if err != nil {
+		return err
+	}
 	matched := 0
-	err := s.InTx(ctx, func(tx *sql.Tx) error {
+	err = s.InTx(ctx, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, `
 			SELECT bt.id, bt.suggested_match_id
 			FROM bank_transactions bt JOIN bank_accounts ba ON ba.id = bt.bank_account_id
 			JOIN transactions t ON t.id = bt.suggested_match_id AND t.wallet_id = ba.wallet_id
-			WHERE ba.wallet_id = ? AND bt.status = 'pending'
-			ORDER BY bt.date, bt.id`, walletID)
+			WHERE ba.wallet_id = ? AND bt.status = 'pending' AND bt.id IN (SELECT value FROM json_each(?))
+			ORDER BY bt.date, bt.id`, walletID, list)
 		if err != nil {
 			return err
 		}
@@ -302,6 +306,10 @@ func (s *Handler) matchSuggested(w http.ResponseWriter, r *http.Request) error {
 				return err
 			}
 			pairs = append(pairs, p)
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return err
 		}
 		if err := rows.Close(); err != nil {
 			return err
@@ -331,17 +339,22 @@ func (s *Handler) matchSuggested(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// ignoreUnsuggested ignores every pending line that has neither a suggested category nor a suggested
+// ignoreUnsuggested ignores the given pending lines that have neither a suggested category nor a suggested
 // transaction, and answers their ids so the client can undo exactly those.
 func (s *Handler) ignoreUnsuggested(w http.ResponseWriter, r *http.Request) error {
 	ctx, walletID := r.Context(), httpx.WalletIDFrom(r.Context())
+	list, err := decodeIDs(w, r)
+	if err != nil {
+		return err
+	}
 	ids := []int64{}
-	err := s.InTx(ctx, func(tx *sql.Tx) error {
+	err = s.InTx(ctx, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, `
 			UPDATE bank_transactions SET status = 'ignored'
 			WHERE status = 'pending' AND suggested_category_id IS NULL AND suggested_match_id IS NULL
+			  AND id IN (SELECT value FROM json_each(?))
 			  AND bank_account_id IN (SELECT id FROM bank_accounts WHERE wallet_id = ?)
-			RETURNING id`, walletID)
+			RETURNING id`, list, walletID)
 		if err != nil {
 			return err
 		}
@@ -352,6 +365,10 @@ func (s *Handler) ignoreUnsuggested(w http.ResponseWriter, r *http.Request) erro
 				return err
 			}
 			ids = append(ids, id)
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return err
 		}
 		return rows.Close()
 	})
@@ -365,30 +382,37 @@ func (s *Handler) ignoreUnsuggested(w http.ResponseWriter, r *http.Request) erro
 	return nil
 }
 
-// maxRestore caps how many lines one undo can bring back.
-const maxRestore = 1000
+// maxBatch caps how many lines one bulk call can touch.
+const maxBatch = 5000
+
+// decodeIDs reads {"ids": [...]}, the lines a bulk call may touch, as a JSON array for json_each.
+// The bulk calls act only on the lines the person saw counted, never on lines imported meanwhile.
+func decodeIDs(w http.ResponseWriter, r *http.Request) (string, error) {
+	var in struct {
+		IDs []int64 `json:"ids"`
+	}
+	if err := httpx.Decode(w, r, &in); err != nil {
+		return "", err
+	}
+	if len(in.IDs) > maxBatch {
+		return "", httpx.ValidationError(map[string]string{"ids": "no máximo 5000 linhas"})
+	}
+	list, err := json.Marshal(in.IDs)
+	return string(list), err
+}
 
 // restoreInboxItems moves the wallet's ignored lines among the given ids back to pending: the undo of "Ignorar".
 // Lines of another wallet, or already accepted or linked, are left alone.
 func (s *Handler) restoreInboxItems(w http.ResponseWriter, r *http.Request) error {
 	ctx, walletID := r.Context(), httpx.WalletIDFrom(r.Context())
-	var in struct {
-		IDs []int64 `json:"ids"`
-	}
-	if err := httpx.Decode(w, r, &in); err != nil {
-		return err
-	}
-	if len(in.IDs) > maxRestore {
-		return httpx.ValidationError(map[string]string{"ids": "no máximo 1000 linhas"})
-	}
-	list, err := json.Marshal(in.IDs)
+	list, err := decodeIDs(w, r)
 	if err != nil {
 		return err
 	}
 	res, err := s.DB.ExecContext(ctx, `
 		UPDATE bank_transactions SET status = 'pending'
 		WHERE status = 'ignored' AND id IN (SELECT value FROM json_each(?))
-		  AND bank_account_id IN (SELECT id FROM bank_accounts WHERE wallet_id = ?)`, string(list), walletID)
+		  AND bank_account_id IN (SELECT id FROM bank_accounts WHERE wallet_id = ?)`, list, walletID)
 	if err != nil {
 		return err
 	}

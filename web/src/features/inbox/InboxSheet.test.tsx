@@ -198,7 +198,7 @@ describe("InboxSheet: reviewing quickly", () => {
     const { user, onDone } = open();
     await pickCategory(user, /Mercado/);
     await user.click(screen.getByRole("button", { name: "Aceitar" }));
-    await waitFor(() => expect(onDone).toHaveBeenCalledWith("Lançado na fatura de dezembro"));
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith("Lançado na fatura que vence em dezembro"));
   });
 
   it("names the year when the line is from another year", async () => {
@@ -207,6 +207,14 @@ describe("InboxSheet: reviewing quickly", () => {
     await pickCategory(user, /Mercado/);
     await user.click(screen.getByRole("button", { name: "Aceitar" }));
     await waitFor(() => expect(onDone).toHaveBeenCalledWith(`Lançado em novembro de ${year - 1}`));
+  });
+
+  it("names the next year when the invoice is due in January", async () => {
+    mockFetch({ body: { id: 9, date: `${year}-12-20`, invoiceDue: `${year + 1}-01-10` } });
+    const { user, onDone } = open();
+    await pickCategory(user, /Mercado/);
+    await user.click(screen.getByRole("button", { name: "Aceitar" }));
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith(`Lançado na fatura que vence em janeiro de ${year + 1}`));
   });
 
   it("skips without a request, and Ignorar is always the last button", async () => {

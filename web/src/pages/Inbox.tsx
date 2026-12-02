@@ -23,17 +23,19 @@ export function Inbox() {
   const decided = useRef(new Set<number>()); // the list refreshes after each decision, maybe not yet
   const toast = useToast();
   const refresh = useRefresh();
-  const [undoable, setUndoable] = useState<InboxItem | null>(null); // the line just ignored in the sheet
+  const [ignoredHere, setIgnoredHere] = useState<InboxItem[]>([]); // lines ignored in the sheet, newest last: Desfazer brings them back one by one
   const items = inbox.data ?? [];
+  const lookAlikes = items.filter((i) => i.suggestedMatch);
   const safe = items.filter((i) => i.suggestedCategoryId && !i.suggestedMatch).length;
-  const lookAlikes = items.filter((i) => i.suggestedMatch).length;
-  const bare = items.filter((i) => !i.suggestedCategoryId && !i.suggestedMatch).length;
-  const left = items.filter((i) => !decided.current.has(i.id)).length;
+  const bare = items.filter((i) => !i.suggestedCategoryId && !i.suggestedMatch);
+  // the open line counts even while a refresh has not brought it back yet
+  const left = items.filter((i) => !decided.current.has(i.id)).length + (selected && !items.some((i) => i.id === selected.id) ? 1 : 0);
+  const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
   function close() {
     setSelected(null);
     setNotice("");
-    setUndoable(null);
+    setIgnoredHere([]);
   }
 
   /** Brings ignored lines back to the inbox. */
@@ -48,7 +50,7 @@ export function Inbox() {
   /** The undecided lines after the open one, in the order of the list and going on from the top. */
   function after(current: InboxItem) {
     const at = items.findIndex((i) => i.id === current.id);
-    return [...items.slice(at + 1), ...items.slice(0, Math.max(at, 0))].filter((i) => !decided.current.has(i.id));
+    return [...items.slice(at + 1), ...items.slice(0, Math.max(at, 0))].filter((i) => !decided.current.has(i.id) && i.id !== current.id);
   }
 
   /** After a decision: the next pending line, or close after the last one. An ignored line can be undone. */
@@ -57,40 +59,67 @@ export function Inbox() {
     decided.current.add(selected.id);
     const rest = after(selected);
     if (rest.length === 0) {
+      const undoIds = [...ignoredHere, ...(ignored ? [selected] : [])].map((i) => i.id);
       close();
-      if (ignored) toast(message, { action: undoAction([selected.id]) });
+      if (undoIds.length) toast(message, { action: undoAction(undoIds) });
       else toast(message);
       return;
     }
-    setUndoable(ignored ? selected : null);
+    if (ignored) setIgnoredHere((list) => [...list, selected]);
     setSelected(rest[0]);
-    setNotice(`${message}.`);
+    setNotice(ignored ? `${message}. Dá para desfazer.` : `${message}.`);
   }
 
   /** Moves on without deciding: the line stays in the inbox. */
   function skip() {
     if (!selected) return;
     const rest = after(selected);
-    if (rest.length === 0) return close();
-    setUndoable(null);
+    if (rest.length === 0) {
+      close();
+      toast("Nenhuma outra linha para revisar");
+      return;
+    }
     setSelected(rest[0]);
     setNotice("Linha pulada.");
   }
 
-  /** Undo in the sheet: the ignored line comes back and is shown again. */
+  /** Undo in the sheet: the last line ignored here comes back and is shown again. A failure is told in a toast, over the sheet. */
   async function undo() {
-    if (!undoable) return;
-    const line = undoable;
-    if (!(await run(() => restore([line.id])))) return;
-    setUndoable(null);
+    const line = ignoredHere.at(-1);
+    if (!line) return;
+    try {
+      await restore([line.id]);
+    } catch (e) {
+      toast(errorMessage(e));
+      return;
+    }
+    setIgnoredHere((list) => list.slice(0, -1));
     setSelected(line);
-    setNotice("Linha de volta.");
+    setNotice("Linha restaurada.");
+  }
+
+  /** The bulk calls send the lines the person saw counted, so a statement imported meanwhile is never touched. */
+  const ids = (list: InboxItem[]) => ({ ids: list.map((i) => i.id) });
+
+  async function linkLookAlikes() {
+    await run(async () => {
+      const { matched } = await api.post<{ matched: number }>(`/wallets/${wallet.id}/inbox/match-suggested`, ids(lookAlikes));
+      toast(matched ? plural(matched, "linha ligada", "linhas ligadas") : "Nenhuma linha ligada: outra pessoa já decidiu");
+    });
+  }
+
+  async function acceptSafe() {
+    await run(async () => {
+      const { accepted } = await api.post<{ accepted: number }>(`/wallets/${wallet.id}/inbox/accept-suggested`);
+      toast(`${plural(accepted, "lançamento criado", "lançamentos criados")}. Compras no cartão entram no mês da fatura.`);
+    });
   }
 
   async function ignoreBare() {
     await run(async () => {
-      const { ignored } = await api.post<{ ignored: number[] }>(`/wallets/${wallet.id}/inbox/ignore-unsuggested`);
-      toast(`${ignored.length} ${ignored.length === 1 ? "linha ignorada" : "linhas ignoradas"}`, { action: undoAction(ignored) });
+      const { ignored } = await api.post<{ ignored: number[] }>(`/wallets/${wallet.id}/inbox/ignore-unsuggested`, ids(bare));
+      if (ignored.length) toast(plural(ignored.length, "linha ignorada", "linhas ignoradas"), { action: undoAction(ignored) });
+      else toast("Nenhuma linha ignorada: outra pessoa já decidiu");
     });
   }
 
@@ -98,28 +127,32 @@ export function Inbox() {
     <>
       <PageBar />
       <h1 className="page-title">Caixa de entrada</h1>
-      <p className="muted lead">Linhas dos extratos importados. Toque numa linha para criar o lançamento, ligar a um que você já fez, ou ignorar.</p>
+      <p className="muted lead">Linhas dos extratos importados. Toque numa linha para criar o lançamento, ligar a um que você já fez, pular ou ignorar.</p>
       {items.length > 0 && (
-        <p className="meta">
-          {items.length === 1 ? "1 linha para revisar" : `${items.length} linhas para revisar`}
-          {lookAlikes > 0 && `, ${lookAlikes} ${lookAlikes === 1 ? "parecida" : "parecidas"} com lançamentos que você já fez`}
-          {safe > 0 && `, ${safe} com categoria sugerida`}
-          {bare > 0 && `, ${bare} sem sugestão`}
-        </p>
+        <>
+          <p className="lead">{plural(items.length, "linha para revisar", "linhas para revisar")}</p>
+          <p className="meta">
+            {[
+              lookAlikes.length > 0 && plural(lookAlikes.length, "parecida com um lançamento que você já fez", "parecidas com lançamentos que você já fez"),
+              safe > 0 && `${safe} com categoria sugerida`,
+              bare.length > 0 && `${bare.length} sem sugestão`,
+            ].filter(Boolean).join(", ")}
+          </p>
+        </>
       )}
-      {canEdit && lookAlikes > 0 && (
-        <ConfirmButton className="btn" disabled={busy} label={`Ligar ${lookAlikes} ${lookAlikes === 1 ? "parecida" : "parecidas"}`}
-          confirmLabel={`Confirmar: ligar ${lookAlikes} ${lookAlikes === 1 ? "linha" : "linhas"} ao que você já lançou`}
-          onConfirm={() => void run(() => api.post(`/wallets/${wallet.id}/inbox/match-suggested`), "Parecidas ligadas")} />
+      {canEdit && lookAlikes.length > 0 && (
+        <ConfirmButton className="btn" disabled={busy} label={`Ligar ${plural(lookAlikes.length, "a lançamento já feito", "a lançamentos já feitos")}`}
+          confirmLabel={`Confirmar: ligar ${plural(lookAlikes.length, "linha", "linhas")} ao que você já lançou`}
+          onConfirm={() => void linkLookAlikes()} />
       )}
       {canEdit && safe > 0 && (
         <ConfirmButton className="btn" disabled={busy} label={`Aceitar ${safe} ${safe === 1 ? "sugerida" : "sugeridas"}`}
           confirmLabel={`Confirmar: criar ${safe} ${safe === 1 ? "lançamento" : "lançamentos"}`}
-          onConfirm={() => void run(() => api.post(`/wallets/${wallet.id}/inbox/accept-suggested`), "Sugestões aceitas")} />
+          onConfirm={() => void acceptSafe()} />
       )}
-      {canEdit && bare > 0 && (
-        <ConfirmButton className="btn ghost" disabled={busy} label={`Ignorar ${bare} sem sugestão`}
-          confirmLabel={`Confirmar: ignorar ${bare} ${bare === 1 ? "linha" : "linhas"}`}
+      {canEdit && bare.length > 0 && (
+        <ConfirmButton className="btn ghost" disabled={busy} label={`Ignorar ${bare.length} sem sugestão`}
+          confirmLabel={`Confirmar: ignorar ${plural(bare.length, "linha sem lançamento parecido", "linhas sem lançamento parecido")}`}
           onConfirm={() => void ignoreBare()} />
       )}
       {error && <p className="error" role="alert">{error}</p>}
@@ -136,7 +169,7 @@ export function Inbox() {
           {inbox.data.map((i) => <Line key={i.id} item={i} onOpen={canEdit ? () => setSelected(i) : undefined} />)}
         </ListGroup>
       )}
-      <InboxSheet item={selected} notice={notice} left={left} onDone={next} onSkip={skip} onUndo={undoable ? () => void undo() : undefined} onClose={close} />
+      <InboxSheet item={selected} notice={notice} left={left} onDone={next} onSkip={skip} onUndo={ignoredHere.length ? () => void undo() : undefined} onClose={close} />
     </>
   );
 }
