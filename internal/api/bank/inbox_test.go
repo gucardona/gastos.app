@@ -1,6 +1,7 @@
 package bank_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -259,4 +260,111 @@ func TestInboxChangesNotifyOtherMembers(t *testing.T) {
 			t.Fatal("event did not arrive")
 		}
 	}
+}
+
+// ---- review in bulk ----
+
+// typeIn creates a transaction by hand, the way a person types one in before importing the statement.
+func typeIn(t *testing.T, c *apitest.Client, cents int64, date string) ledger.Transaction {
+	t.Helper()
+	var tx ledger.Transaction
+	c.Do("POST", c.WPath("/transactions"), map[string]any{
+		"kind": "expense", "amountCents": cents, "description": "digitado", "categoryId": apitest.FirstCategory(t, c, "expense"), "date": date,
+	}, 201, &tx)
+	return tx
+}
+
+func TestMatchSuggestedLinksEveryLookAlike(t *testing.T) {
+	app := apitest.New(t)
+	ana := app.Register("Ana", "ana@example.com")
+	typeIn(t, ana, 4890, "2026-10-01")
+	typeIn(t, ana, 2500, "2026-10-06")
+	apitest.ImportFile(t, ana, newAccount(t, ana, "Conta").ID, monthStatement, 200)
+
+	var got struct{ Matched int }
+	ana.Do("POST", ana.WPath("/inbox/match-suggested"), map[string]any{}, 200, &got)
+	if got.Matched != 2 {
+		t.Fatalf("matched %d, want 2", got.Matched)
+	}
+	left := pending(t, ana)
+	if len(left) != 1 || !strings.Contains(left[0].Description, "SALARIO") {
+		t.Fatalf("pending after matching: %+v", left)
+	}
+	var list []ledger.Transaction
+	ana.Do("GET", ana.WPath("/transactions?from=2026-10-01&to=2026-10-31"), nil, 200, &list)
+	if len(list) != 2 {
+		t.Fatalf("linking must not create transactions: %+v", list)
+	}
+}
+
+func TestMatchSuggestedSkipsATransactionAlreadyLinked(t *testing.T) {
+	app := apitest.New(t)
+	ana := app.Register("Ana", "ana@example.com")
+	acc := newAccount(t, ana, "Conta")
+	typed := typeIn(t, ana, 1000, "2026-10-01")
+	apitest.ImportFile(t, ana, acc.ID, apitest.OfxRows("20261001|-10.00|A|ALMOCO"), 200)
+	suggested := pending(t, ana)[0]
+	// another line takes that transaction first, by hand
+	apitest.ImportFile(t, ana, acc.ID, apitest.OfxRows("20261002|-10.00|B|OUTRO ALMOCO"), 200)
+	other := findByDescription(t, pending(t, ana), "OUTRO")
+	ana.Do("POST", ana.WPath("/inbox/%d/match", other.ID), map[string]any{"transactionId": typed.ID}, 204, nil)
+
+	var got struct{ Matched int }
+	ana.Do("POST", ana.WPath("/inbox/match-suggested"), map[string]any{}, 200, &got)
+	if got.Matched != 0 {
+		t.Fatalf("matched %d, want 0", got.Matched)
+	}
+	if left := pending(t, ana); len(left) != 1 || left[0].ID != suggested.ID {
+		t.Fatalf("the line whose transaction is taken must stay pending: %+v", left)
+	}
+}
+
+func TestIgnoreUnsuggestedLeavesSuggestedLines(t *testing.T) {
+	app := apitest.New(t)
+	ana := app.Register("Ana", "ana@example.com")
+	typeIn(t, ana, 4890, "2026-10-01")
+	apitest.ImportFile(t, ana, newAccount(t, ana, "Conta").ID, monthStatement, 200)
+	uber := findByDescription(t, pending(t, ana), "UBER")
+	salary := findByDescription(t, pending(t, ana), "SALARIO")
+
+	var got struct{ Ignored []int64 }
+	ana.Do("POST", ana.WPath("/inbox/ignore-unsuggested"), map[string]any{}, 200, &got)
+	if !slices.Equal(got.Ignored, []int64{uber.ID, salary.ID}) && !slices.Equal(got.Ignored, []int64{salary.ID, uber.ID}) {
+		t.Fatalf("ignored %v, want the uber and salary lines", got.Ignored)
+	}
+	if left := pending(t, ana); len(left) != 1 || left[0].SuggestedMatch == nil {
+		t.Fatalf("the line with a look-alike must stay: %+v", left)
+	}
+}
+
+func TestRestoreBringsIgnoredLinesBack(t *testing.T) {
+	app := apitest.New(t)
+	ana := app.Register("Ana", "ana@example.com")
+	apitest.ImportFile(t, ana, newAccount(t, ana, "Conta").ID, monthStatement, 200)
+	mercado := findByDescription(t, pending(t, ana), "MERCADO")
+	uber := findByDescription(t, pending(t, ana), "UBER")
+	salary := findByDescription(t, pending(t, ana), "SALARIO")
+	ana.Do("POST", ana.WPath("/inbox/%d/ignore", uber.ID), nil, 204, nil)
+	ana.Do("POST", ana.WPath("/inbox/%d/accept", mercado.ID), map[string]any{"categoryId": categoryByName(t, ana, "expense", "Mercado")}, 201, nil)
+
+	// another wallet's ignored line is not touched
+	bia := app.Register("Bia", "bia@example.com")
+	apitest.ImportFile(t, bia, newAccount(t, bia, "Conta").ID, monthStatement, 200)
+	biaLine := pending(t, bia)[0]
+	bia.Do("POST", bia.WPath("/inbox/%d/ignore", biaLine.ID), nil, 204, nil)
+
+	var got struct{ Restored int }
+	ana.Do("POST", ana.WPath("/inbox/restore"), map[string]any{"ids": []int64{uber.ID, mercado.ID, salary.ID, biaLine.ID}}, 200, &got)
+	if got.Restored != 1 {
+		t.Fatalf("restored %d, want only the ignored line of this wallet", got.Restored)
+	}
+	if len(pending(t, ana)) != 2 || findAny(pending(t, ana), "MERCADO") {
+		t.Fatalf("pending after restore: %+v", pending(t, ana))
+	}
+	if len(pending(t, bia)) != 2 {
+		t.Fatal("another wallet's line came back")
+	}
+
+	ids := make([]int64, 1001)
+	ana.Do("POST", ana.WPath("/inbox/restore"), map[string]any{"ids": ids}, 400, nil)
 }

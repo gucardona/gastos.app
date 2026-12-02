@@ -1,0 +1,39 @@
+# Inbox review: counts, bulk actions, skip and undo
+
+Issue: #81. Size: medium. Approved by Gustavo in chat on 2026-12-02 ("pode seguir como achar o mais interessante").
+
+## Why
+
+A person imported a card statement to check whether every purchase had been typed in. The request log shows what went wrong:
+
+- The card purchase they accepted counted in the December invoice while they looked at November, so it seemed nothing happened.
+- 101 lines were ignored and 20 linked in about a minute. After each decision the sheet opens the next line with the buttons in the same place. The second button is "Ignorar" on a line with no look-alike and "É este lançamento" on a line with one. Repeated taps decided lines nobody read.
+- There is no way to move on without deciding, no total and no undo for "Ignorar".
+
+Goal: reviewing a statement is safe to do quickly, and every decision says what it did.
+
+Non-goals: no schema change, no change to how lines are imported, matched or suggested, no undo for accept or link (accept already produces a transaction that can be deleted with undo).
+
+## Approaches
+
+1. **Client only.** Bulk actions as loops of the existing single-line calls; undo as nothing. Many requests, partial failures half-applied, and ignore stays final. Rejected.
+2. **Bulk routes plus a restore route** (chosen). Two bulk routes run in one database transaction each, like the existing accept-suggested. One restore route moves ignored lines back to pending, and it serves both single and bulk undo.
+3. **Soft "skipped" status on the server.** Skipping is a view concern; storing it adds a status every query has to know about. Rejected.
+
+## Server (internal/api/bank)
+
+- `POST /inbox/match-suggested` (editor): links every pending line that has a suggested match to that transaction, when the transaction still exists in the wallet and no other line is linked to it. Answers `{"matched": n}`. One database transaction.
+- `POST /inbox/ignore-unsuggested` (editor): ignores every pending line with neither a suggested category nor a suggested match. Answers `{"ignored": [ids]}` so the client can undo exactly those.
+- `POST /inbox/restore` (editor), body `{"ids": [..]}`: moves the wallet's ignored lines among those ids back to pending. Lines of another wallet or in another status are left alone. At most 1000 ids. Answers `{"restored": n}`.
+
+All three notify the wallet like the other inbox routes (`Mutated`).
+
+## Web
+
+- Inbox page: a summary line, "N linhas para revisar", followed by how many look like a transaction already typed in and how many have a suggested category, when there are any. Bulk buttons, each a `ConfirmButton`: "Ligar N parecidas", "Aceitar N sugeridas" (exists), "Ignorar N sem sugestão". Ignoring in bulk shows a toast with "Desfazer".
+- Sheet: the title row says "Linha X de N". Button order: Aceitar, É este lançamento (when there is one), Pular, Ignorar. "Pular" goes to the next line without deciding. "Ignorar" is always last and shows a toast with "Desfazer", which restores that line.
+- After accepting, the notice names the month the transaction counts in: "Lançado na fatura de dezembro" for a card, "Lançado em novembro" otherwise, with the year when it is not the current one.
+
+## Left to the builder
+
+Copy details beyond the strings above, and styling within the existing classes.

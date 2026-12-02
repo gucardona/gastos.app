@@ -3,6 +3,7 @@ package bank
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"net/http"
 	"strings"
 
@@ -274,5 +275,130 @@ func (s *Handler) acceptSuggested(w http.ResponseWriter, r *http.Request) error 
 		s.Mutated(r)
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]int{"accepted": accepted})
+	return nil
+}
+
+// matchSuggested links every pending line to the transaction suggested for it, when that transaction is
+// still in the wallet and no other line is linked to it. Lines it cannot link stay pending.
+func (s *Handler) matchSuggested(w http.ResponseWriter, r *http.Request) error {
+	ctx, walletID := r.Context(), httpx.WalletIDFrom(r.Context())
+	matched := 0
+	err := s.InTx(ctx, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, `
+			SELECT bt.id, bt.suggested_match_id
+			FROM bank_transactions bt JOIN bank_accounts ba ON ba.id = bt.bank_account_id
+			JOIN transactions t ON t.id = bt.suggested_match_id AND t.wallet_id = ba.wallet_id
+			WHERE ba.wallet_id = ? AND bt.status = 'pending'
+			ORDER BY bt.date, bt.id`, walletID)
+		if err != nil {
+			return err
+		}
+		type pair struct{ line, txID int64 }
+		var pairs []pair
+		for rows.Next() {
+			var p pair
+			if err := rows.Scan(&p.line, &p.txID); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			pairs = append(pairs, p)
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		for _, p := range pairs {
+			res, err := tx.ExecContext(ctx, `
+				UPDATE bank_transactions SET status = 'matched', transaction_id = ?
+				WHERE id = ? AND NOT EXISTS (SELECT 1 FROM bank_transactions WHERE transaction_id = ?)`, p.txID, p.line, p.txID)
+			if err != nil {
+				return err
+			}
+			n, err := res.RowsAffected()
+			if err != nil {
+				return err
+			}
+			matched += int(n)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if matched > 0 {
+		s.Mutated(r)
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]int{"matched": matched})
+	return nil
+}
+
+// ignoreUnsuggested ignores every pending line that has neither a suggested category nor a suggested
+// transaction, and answers their ids so the client can undo exactly those.
+func (s *Handler) ignoreUnsuggested(w http.ResponseWriter, r *http.Request) error {
+	ctx, walletID := r.Context(), httpx.WalletIDFrom(r.Context())
+	ids := []int64{}
+	err := s.InTx(ctx, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, `
+			UPDATE bank_transactions SET status = 'ignored'
+			WHERE status = 'pending' AND suggested_category_id IS NULL AND suggested_match_id IS NULL
+			  AND bank_account_id IN (SELECT id FROM bank_accounts WHERE wallet_id = ?)
+			RETURNING id`, walletID)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var id int64
+			if err := rows.Scan(&id); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			ids = append(ids, id)
+		}
+		return rows.Close()
+	})
+	if err != nil {
+		return err
+	}
+	if len(ids) > 0 {
+		s.Mutated(r)
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string][]int64{"ignored": ids})
+	return nil
+}
+
+// maxRestore caps how many lines one undo can bring back.
+const maxRestore = 1000
+
+// restoreInboxItems moves the wallet's ignored lines among the given ids back to pending: the undo of "Ignorar".
+// Lines of another wallet, or already accepted or linked, are left alone.
+func (s *Handler) restoreInboxItems(w http.ResponseWriter, r *http.Request) error {
+	ctx, walletID := r.Context(), httpx.WalletIDFrom(r.Context())
+	var in struct {
+		IDs []int64 `json:"ids"`
+	}
+	if err := httpx.Decode(w, r, &in); err != nil {
+		return err
+	}
+	if len(in.IDs) > maxRestore {
+		return httpx.ValidationError(map[string]string{"ids": "no máximo 1000 linhas"})
+	}
+	list, err := json.Marshal(in.IDs)
+	if err != nil {
+		return err
+	}
+	res, err := s.DB.ExecContext(ctx, `
+		UPDATE bank_transactions SET status = 'pending'
+		WHERE status = 'ignored' AND id IN (SELECT value FROM json_each(?))
+		  AND bank_account_id IN (SELECT id FROM bank_accounts WHERE wallet_id = ?)`, string(list), walletID)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		s.Mutated(r)
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]int64{"restored": n})
 	return nil
 }

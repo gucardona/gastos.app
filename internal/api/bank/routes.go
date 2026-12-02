@@ -23,6 +23,9 @@ func (s *Handler) Routes(mux *http.ServeMux, wallet httpx.RouteWrap) {
 
 	mux.Handle("GET "+base+"/inbox", wallet(httpx.RoleReader, s.listInbox))
 	mux.Handle("POST "+base+"/inbox/accept-suggested", wallet(httpx.RoleEditor, s.acceptSuggested))
+	mux.Handle("POST "+base+"/inbox/match-suggested", wallet(httpx.RoleEditor, s.matchSuggested))
+	mux.Handle("POST "+base+"/inbox/ignore-unsuggested", wallet(httpx.RoleEditor, s.ignoreUnsuggested))
+	mux.Handle("POST "+base+"/inbox/restore", wallet(httpx.RoleEditor, s.restoreInboxItems))
 	mux.Handle("POST "+base+"/inbox/{id}/accept", wallet(httpx.RoleEditor, s.acceptInboxItem))
 	mux.Handle("POST "+base+"/inbox/{id}/ignore", wallet(httpx.RoleEditor, s.ignoreInboxItem))
 	mux.Handle("POST "+base+"/inbox/{id}/match", wallet(httpx.RoleEditor, s.matchInboxItem))
