@@ -30,8 +30,8 @@ All three notify the wallet like the other inbox routes (`Mutated`).
 
 ## Web
 
-- Inbox page: a summary line, "N linhas para revisar", followed by how many look like a transaction already typed in and how many have a suggested category, when there are any. Bulk buttons, each a `ConfirmButton`: "Ligar N parecidas", "Aceitar N sugeridas" (exists), "Ignorar N sem sugestão". Ignoring in bulk shows a toast with "Desfazer".
-- Sheet: the title row says "Linha X de N". Button order: Aceitar, É este lançamento (when there is one), Pular, Ignorar. "Pular" goes to the next line without deciding. "Ignorar" is always last and shows a toast with "Desfazer", which restores that line.
+- Inbox page: a summary line, "N linhas para revisar", followed by how many look like a transaction already typed in, how many have a suggested category and how many have no suggestion, when there are any. Bulk buttons, each a `ConfirmButton`: "Ligar N parecidas", "Aceitar N sugeridas" (exists), "Ignorar N sem sugestão". Ignoring in bulk shows a toast with "Desfazer".
+- Sheet: under the amount it says how many lines are left, "Faltam N linhas" (builder call: "Linha X de N" jumps around when lines are skipped or decided elsewhere, a count of what is left does not). Button order: Aceitar, É este lançamento (when there is one), Pular, Ignorar. "Pular" goes to the next line without deciding. "Ignorar" is always last. While the sheet goes on, a "Desfazer" button next to its notice restores the line just ignored and shows it again; after the last line the toast carries "Desfazer".
 - After accepting, the notice names the month the transaction counts in: "Lançado na fatura de dezembro" for a card, "Lançado em novembro" otherwise, with the year when it is not the current one.
 
 ## Left to the builder

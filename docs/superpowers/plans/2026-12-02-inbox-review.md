@@ -15,7 +15,7 @@
 - A suggested match whose transaction was linked to another line in the meantime: skipped, not a 409 for the whole batch.
 - Restore with ids from another wallet or lines that are accepted or matched: nothing changes for them.
 - Undo after the list refreshed: the restored line shows up again and can be decided.
-- The sheet position "Linha X de N" after skipping past the end wraps to the first undecided line.
+- Skipping past the end of the list wraps to the first undecided line; skipping the only line left closes the sheet.
 
 ## Task 1: server routes
 
@@ -27,7 +27,7 @@ Tests first: `TestMatchSuggestedLinksEveryLookAlike`, `TestMatchSuggestedSkipsAT
 
 Files: `web/src/pages/Inbox.tsx`, `web/src/features/inbox/InboxSheet.tsx`, their tests.
 
-Tests first: the summary counts, each bulk button calls its route after confirming, undo after a bulk ignore posts the returned ids to restore, "Linha 2 de 3", Pular moves on without a request, Ignorar shows Desfazer and undoing posts the id, and the accept notice names the month (card and non-card).
+Tests first: the summary counts, each bulk button calls its route after confirming, undo after a bulk ignore posts the returned ids to restore, "Faltam 3 linhas", Pular moves on without a request, Ignorar shows Desfazer and undoing posts the id, and the accept notice names the month (card and non-card).
 
 ## Task 3: checks and docs
 

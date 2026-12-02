@@ -2,7 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import type { InboxItem } from "../api/types";
-import { appCtx, mockFetch, renderApp, wallet } from "../test/fixtures";
+import { appCtx, bodyOf, mockFetch, renderApp, wallet } from "../test/fixtures";
 import { Inbox } from "./Inbox";
 
 const line = (over: Partial<InboxItem> = {}): InboxItem => ({
@@ -93,16 +93,17 @@ describe("Inbox: reviewing one line after another", () => {
     await user.click(await screen.findByRole("button", { name: /SEGUNDA/ }));
     await user.click(sheet().getByRole("button", { name: "Ignorar" }));
     expect(await sheet().findByRole("heading", { name: "TERCEIRA" })).toBeTruthy();
-    expect(sheet().getByText("Linha ignorada. 2 restantes.").getAttribute("role")).toBe("status");
+    expect(sheet().getByText("Linha ignorada.").getAttribute("role")).toBe("status");
+    expect(sheet().getByText("Faltam 2 linhas")).toBeTruthy();
     expect(document.activeElement).toBe(sheet().getByRole("heading", { name: "TERCEIRA" }));
     // after the end of the list it goes on from the top, in the same order
     await user.click(sheet().getByRole("button", { name: "Ignorar" }));
     expect(await sheet().findByRole("heading", { name: "PRIMEIRA" })).toBeTruthy();
-    expect(sheet().getByText("Linha ignorada. 1 restante.")).toBeTruthy();
+    expect(sheet().getByText("Falta 1 linha")).toBeTruthy();
     expect(toast).not.toHaveBeenCalled(); // while the sheet goes on, its own line says it
     await user.click(sheet().getByRole("button", { name: "Ignorar" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(toast).toHaveBeenCalledWith("Linha ignorada");
+    expect(toast).toHaveBeenCalledWith("Linha ignorada", { action: expect.objectContaining({ label: "Desfazer" }) });
   });
 
   it("the close button always leaves", async () => {
@@ -114,5 +115,60 @@ describe("Inbox: reviewing one line after another", () => {
     await sheet().findByRole("heading", { name: "SEGUNDA" });
     await user.click(sheet().getByRole("button", { name: "Fechar" }));
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("Inbox: the whole statement at once", () => {
+  const match = { id: 9, description: "Mercado (digitado)", date: "2026-10-01" };
+  const mixed = () => [line({ id: 1, suggestedMatch: match }), line({ id: 2, suggestedCategoryId: 1 }), line({ id: 3 }), line({ id: 4 })];
+  const sheet = () => within(screen.getByRole("dialog"));
+
+  it("says how many lines there are and what is suggested for them", async () => {
+    serve(mixed());
+    renderApp(<Inbox />);
+    expect(await screen.findByText("4 linhas para revisar, 1 parecida com lançamentos que você já fez, 1 com categoria sugerida, 2 sem sugestão")).toBeTruthy();
+  });
+
+  it("links every look-alike after confirming", async () => {
+    const fetch = serve(mixed());
+    const user = userEvent.setup();
+    renderApp(<Inbox />);
+    await user.click(await screen.findByRole("button", { name: "Ligar 1 parecida" }));
+    expect(writes(fetch)).toHaveLength(0);
+    await user.click(screen.getByRole("button", { name: "Confirmar: ligar 1 linha ao que você já lançou" }));
+    await waitFor(() => expect(writes(fetch)).toHaveLength(1));
+    expect(writes(fetch)[0][0]).toBe("/api/wallets/1/inbox/match-suggested");
+  });
+
+  it("ignores the lines with no suggestion after confirming, and Desfazer brings exactly those back", async () => {
+    const fetch = mockFetch((url, init) =>
+      init.method === "POST" ? { body: url.endsWith("ignore-unsuggested") ? { ignored: [3, 4] } : { restored: 2 } } : { body: mixed() });
+    const user = userEvent.setup();
+    const { toast } = renderApp(<Inbox />);
+    await user.click(await screen.findByRole("button", { name: "Ignorar 2 sem sugestão" }));
+    await user.click(screen.getByRole("button", { name: "Confirmar: ignorar 2 linhas" }));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith("2 linhas ignoradas", { action: expect.objectContaining({ label: "Desfazer" }) }));
+    toast.mock.calls[0][1].action.run();
+    await waitFor(() => expect(writes(fetch)).toHaveLength(2));
+    expect(writes(fetch)[1][0]).toBe("/api/wallets/1/inbox/restore");
+    expect(bodyOf(fetch, fetch.mock.calls.indexOf(writes(fetch)[1]))).toEqual({ ids: [3, 4] });
+  });
+
+  it("in the sheet, Pular moves on without deciding and Desfazer brings an ignored line back", async () => {
+    const three = [line({ id: 1, description: "PRIMEIRA" }), line({ id: 2, description: "SEGUNDA" }), line({ id: 3, description: "TERCEIRA" })];
+    const fetch = serve(three);
+    const user = userEvent.setup();
+    renderApp(<Inbox />);
+    await user.click(await screen.findByRole("button", { name: /PRIMEIRA/ }));
+    await user.click(sheet().getByRole("button", { name: "Pular" }));
+    expect(await sheet().findByRole("heading", { name: "SEGUNDA" })).toBeTruthy();
+    expect(writes(fetch)).toHaveLength(0);
+
+    await user.click(sheet().getByRole("button", { name: "Ignorar" }));
+    expect(await sheet().findByRole("heading", { name: "TERCEIRA" })).toBeTruthy();
+    await user.click(sheet().getByRole("button", { name: "Desfazer" }));
+    expect(await sheet().findByRole("heading", { name: "SEGUNDA" })).toBeTruthy();
+    expect(writes(fetch)[1][0]).toBe("/api/wallets/1/inbox/restore");
+    expect(bodyOf(fetch, fetch.mock.calls.indexOf(writes(fetch)[1]))).toEqual({ ids: [2] });
   });
 });

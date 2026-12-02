@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
 import { useRefresh } from "../../api/queries";
-import type { InboxItem } from "../../api/types";
+import type { InboxItem, Transaction } from "../../api/types";
 import { useApp } from "../../app/context";
 import { useAction } from "../../hooks/useAction";
+import { monthLabel, monthLong, monthOf, today } from "../../lib/dates";
 import { formatBRL } from "../../lib/money";
 import { ListGroup, ListRow } from "../../ui/ListGroup";
 import { CategoryGrid, PickerView } from "../../ui/pickers";
@@ -12,21 +13,36 @@ import { Switch } from "../../ui/Switch";
 
 const shortDate = (iso: string) => new Date(`${iso}T12:00:00`).toLocaleDateString("pt-BR", { day: "numeric", month: "long" });
 
+/** "dezembro", or "dezembro de 2025" when the date is in another year than today's. */
+const monthName = (iso: string) => (iso.slice(0, 4) === today().slice(0, 4) ? monthLong(iso) : monthLabel(monthOf(iso)));
+
+/** Says where an accepted line counts: a card purchase in its invoice's month, anything else in its own month. */
+export const acceptedIn = (t: Pick<Transaction, "date" | "invoiceDue">) =>
+  t.invoiceDue ? `Lançado na fatura de ${monthName(t.invoiceDue)}` : `Lançado em ${monthName(t.date)}`;
+
+type Done = (message: string, ignored?: boolean) => void;
+
 /**
- * Decide one line of an imported statement: accept it as a transaction, link it to one already typed in, or ignore it.
- * `onDone` gets what was done; the page then shows the next line (with `notice` saying what happened) or closes.
+ * Decide one line of an imported statement: accept it as a transaction, link it to one already typed in, skip it, or ignore it.
+ * `onDone` gets what was done (and whether the line was ignored); the page then shows the next line, with `notice` saying
+ * what happened and `onUndo` when it can be undone, or closes. `left` counts the lines still to decide, this one included.
  */
-export function InboxSheet({ item, notice = "", onDone, onClose }: { item: InboxItem | null; notice?: string; onDone: (message: string) => void; onClose: () => void }) {
+export function InboxSheet({ item, notice = "", left, onDone, onSkip, onUndo, onClose }: {
+  item: InboxItem | null; notice?: string; left?: number; onDone: Done; onSkip?: () => void; onUndo?: () => void; onClose: () => void;
+}) {
   return (
     <Sheet open={item !== null} onClose={onClose} label="Decidir linha do extrato">
       {/* outside the keyed form, so it stays mounted and is announced when the next line comes in */}
       <p className="meta inbox-notice" role="status">{notice}</p>
-      {item && <InboxForm key={item.id} item={item} advanced={notice !== ""} onDone={onDone} onClose={onClose} />}
+      {onUndo && <button type="button" className="btn ghost" onClick={onUndo}>Desfazer</button>}
+      {item && <InboxForm key={item.id} item={item} left={left} advanced={notice !== ""} onDone={onDone} onSkip={onSkip} onClose={onClose} />}
     </Sheet>
   );
 }
 
-function InboxForm({ item, advanced, onDone, onClose }: { item: InboxItem; advanced: boolean; onDone: (message: string) => void; onClose: () => void }) {
+function InboxForm({ item, left, advanced, onDone, onSkip, onClose }: {
+  item: InboxItem; left?: number; advanced: boolean; onDone: Done; onSkip?: () => void; onClose: () => void;
+}) {
   const { wallet, categories } = useApp();
   const { run, busy, error } = useAction();
   const refresh = useRefresh();
@@ -62,8 +78,8 @@ function InboxForm({ item, advanced, onDone, onClose }: { item: InboxItem; advan
   const offerRule = !item.suggestedCategoryId && categoryId > 0;
 
   /** Runs the call, reports it done on success; on failure the list may be stale (someone else decided first), so refresh it anyway. */
-  async function decide(call: () => Promise<unknown>, done: string) {
-    if (await run(call)) onDone(done);
+  async function decide(call: () => Promise<unknown>, done: string, ignored = false) {
+    if (await run(call)) onDone(done, ignored);
     else refresh(wallet.id);
   }
 
@@ -75,10 +91,11 @@ function InboxForm({ item, advanced, onDone, onClose }: { item: InboxItem; advan
     const body: { categoryId: number; description?: string } = { categoryId };
     const text = description.trim();
     if (text && text !== defaultDescription) body.description = text;
-    if (!(await run(() => api.post(`${base}/accept`, body)))) return refresh(wallet.id); // maybe someone else decided first: the list is stale
+    let created: Transaction | undefined;
+    if (!(await run(async () => { created = await api.post<Transaction>(`${base}/accept`, body); }))) return refresh(wallet.id); // maybe someone else decided first: the list is stale
     // the rule is a second step: if it fails the line is already a transaction, and accepting again would only give a 409
     if (offerRule && remember && !(await run(() => api.post(`/wallets/${wallet.id}/rules`, { pattern: pattern.trim(), categoryId })))) return setRuleFailed(true);
-    onDone("Lançamento criado");
+    onDone(created?.date ? acceptedIn(created) : "Lançamento criado");
   }
 
   if (picking) {
@@ -106,6 +123,7 @@ function InboxForm({ item, advanced, onDone, onClose }: { item: InboxItem; advan
         <button type="button" className="icon-btn" onClick={onClose} aria-label="Fechar">✕</button>
       </div>
       <p className="meta">{kind === "income" ? "+" : "−"}{formatBRL(Math.abs(item.amountCents))}, {shortDate(item.date)}, {item.accountName}</p>
+      {left !== undefined && <p className="meta">{left === 1 ? "Falta 1 linha" : `Faltam ${left} linhas`}</p>}
       {item.suggestedMatch && (
         <p className="meta">Parece o lançamento que você já fez: {item.suggestedMatch.description}, {shortDate(item.suggestedMatch.date)}.</p>
       )}
@@ -134,7 +152,9 @@ function InboxForm({ item, advanced, onDone, onClose }: { item: InboxItem; advan
         {item.suggestedMatch && (
           <button type="button" className="btn ghost full" disabled={busy} onClick={() => void decide(() => api.post(`${base}/match`, { transactionId: item.suggestedMatch!.id }), "Ligado ao lançamento")}>É este lançamento</button>
         )}
-        <button type="button" className="btn ghost full" disabled={busy} onClick={() => void decide(() => api.post(`${base}/ignore`), "Linha ignorada")}>Ignorar</button>
+        {onSkip && <button type="button" className="btn ghost full" disabled={busy} onClick={onSkip}>Pular</button>}
+        {/* always the last button, so repeated taps on the same spot never land on it by surprise */}
+        <button type="button" className="btn ghost full" disabled={busy} onClick={() => void decide(() => api.post(`${base}/ignore`), "Linha ignorada", true)}>Ignorar</button>
       </div>
     </div>
   );

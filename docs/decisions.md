@@ -4,6 +4,12 @@ Every lasting decision about gastos.app, newest first, with a link to where it i
 
 Entries marked *reconstructed* were written later from the git history, because no design doc existed at the time.
 
+## 2026-12
+
+| Date | Decision | Where |
+|---|---|---|
+| 2026-12-02 | The inbox can link look-alikes and ignore unsuggested lines in bulk, skip a line, and undo an ignore (a restore route moves ignored lines back to pending). Accepting says the month the transaction counts in. | [spec](superpowers/specs/2026-12-02-inbox-review-design.md), #81 |
+
 ## 2026-11
 
 | Date | Decision | Where |

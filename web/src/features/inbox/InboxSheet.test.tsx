@@ -113,7 +113,7 @@ describe("InboxSheet", () => {
     const { user, onDone } = open(line({ suggestedMatch: { id: 77, description: "Mercado (digitado)", date: "2026-10-02" } }));
     expect(screen.getByText(/Parece o lançamento que você já fez: Mercado \(digitado\)/)).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "É este lançamento" }));
-    await waitFor(() => expect(onDone).toHaveBeenCalledWith("Ligado ao lançamento"));
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith("Ligado ao lançamento", false));
     expect(writes(fetch)[0][0]).toBe("/api/wallets/1/inbox/5/match");
     expect(bodyAt(fetch, 0)).toEqual({ transactionId: 77 });
   });
@@ -127,7 +127,7 @@ describe("InboxSheet", () => {
     const fetch = serve();
     const { user, onDone } = open();
     await user.click(screen.getByRole("button", { name: "Ignorar" }));
-    await waitFor(() => expect(onDone).toHaveBeenCalledWith("Linha ignorada"));
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith("Linha ignorada", true));
     expect(writes(fetch)[0][0]).toBe("/api/wallets/1/inbox/5/ignore");
   });
 
@@ -187,5 +187,37 @@ describe("InboxSheet: the rule step", () => {
   it("the notice of what was done before this line is a status, announced as the line changes", () => {
     renderApp(<InboxSheet item={line({ id: 6, description: "TARIFA BANCARIA" })} notice="Lançamento criado. 2 restantes." onDone={vi.fn()} onClose={vi.fn()} />);
     expect(screen.getByText("Lançamento criado. 2 restantes.").getAttribute("role")).toBe("status");
+  });
+});
+
+describe("InboxSheet: reviewing quickly", () => {
+  const year = new Date().getFullYear();
+
+  it("after accepting a card purchase it says which invoice it went to", async () => {
+    mockFetch({ body: { id: 9, date: `${year}-11-29`, invoiceDue: `${year}-12-10` } });
+    const { user, onDone } = open();
+    await pickCategory(user, /Mercado/);
+    await user.click(screen.getByRole("button", { name: "Aceitar" }));
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith("Lançado na fatura de dezembro"));
+  });
+
+  it("names the year when the line is from another year", async () => {
+    mockFetch({ body: { id: 9, date: `${year - 1}-11-29`, invoiceDue: null } });
+    const { user, onDone } = open();
+    await pickCategory(user, /Mercado/);
+    await user.click(screen.getByRole("button", { name: "Aceitar" }));
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith(`Lançado em novembro de ${year - 1}`));
+  });
+
+  it("skips without a request, and Ignorar is always the last button", async () => {
+    const fetch = serve();
+    const onSkip = vi.fn();
+    renderApp(<InboxSheet item={line({ suggestedMatch: { id: 77, description: "x", date: "2026-10-02" } })} left={3} onDone={vi.fn()} onSkip={onSkip} onClose={vi.fn()} />);
+    expect(screen.getByText("Faltam 3 linhas")).toBeTruthy();
+    const actions = Array.from(document.querySelectorAll(".actions button")).map((b) => b.textContent);
+    expect(actions).toEqual(["Aceitar", "É este lançamento", "Pular", "Ignorar"]);
+    await userEvent.setup().click(screen.getByRole("button", { name: "Pular" }));
+    expect(onSkip).toHaveBeenCalled();
+    expect(writes(fetch)).toHaveLength(0);
   });
 });

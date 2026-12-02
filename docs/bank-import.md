@@ -7,7 +7,9 @@ You download the statement from your bank, upload it to gastos and decide, line 
 1. **Download the statement** in the bank's app or internet banking. Look for "exportar extrato" (export statement) or "baixar extrato" (download statement) and choose **OFX** (also called "Money" or "Quicken"). If your bank only offers CSV, that works too. Each bank names and organizes this differently, so there is no single path.
 2. In **Ajustes, Contas bancárias** (Settings, Bank accounts), create an account (for example "Nubank cartão") and, if you want, choose the payment method its transactions will use.
 3. Click **Importar extrato** (Import statement), then choose the format and the file.
-4. Open the **Caixa de entrada** (Inbox) and, for each line, choose the category and click **Aceitar** (Accept), or **Ignorar** (Ignore) what you do not care about.
+4. Open the **Caixa de entrada** (Inbox). The top says how many lines there are and what is suggested for them. For each line, choose the category and click **Aceitar** (Accept), link it with **É este lançamento** (This is the one) when you already typed it in, **Pular** (Skip) to decide later, or **Ignorar** (Ignore) what you do not care about. The buttons above the list do the same for every line at once: link the look-alikes, accept the suggested ones, ignore the ones with no suggestion.
+
+After accepting, the inbox says the month the transaction counts in. A card purchase counts in its invoice's month, which can be later than the purchase. Ignoring a line, or a batch, can be undone with **Desfazer** (Undo).
 
 Accepted transactions are created with the statement's date and amount, and the payer is whoever is set on the bank account.
 
@@ -22,7 +24,7 @@ A negative value becomes an expense and a positive value becomes an income. Line
 ## Importing again is safe
 
 - Uploading the same file again, or a statement that overlaps another one, does not duplicate anything: lines already seen are counted as "já importadas" (already imported).
-- A line you ignored, or whose transaction you deleted, does not come back to the inbox.
+- A line you ignored, or whose transaction you deleted, does not come back to the inbox when you import again. Only **Desfazer** brings an ignored line back.
 - CSV has no identifier per line, so two identical purchases on the same day stay distinct, but editing the file by hand and uploading it again can bring lines back.
 
 ## Category rules

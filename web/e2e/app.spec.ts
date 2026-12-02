@@ -388,10 +388,17 @@ test("import an OFX statement, accept a line and ignore another", async ({ page 
   await decision.getByRole("button", { name: "Aceitar" }).click();
   // the sheet moves on to the next line instead of closing, says so, and puts the focus on the new title
   await expect(decision.getByRole("heading", { name: "TARIFA BANCARIA" })).toBeFocused();
-  await expect(decision.getByText("Lançamento criado. 1 restante.")).toBeVisible();
+  // it says which month the transaction counts in, and how many lines are left
+  await expect(decision.getByText(`Lançado em ${d.toLocaleDateString("pt-BR", { month: "long" })}.`)).toBeVisible();
+  await expect(decision.getByText("Falta 1 linha")).toBeVisible();
   await decision.getByRole("button", { name: "Ignorar" }).click();
   await expect(decision).toBeHidden(); // that was the last one
   await expect(page.getByRole("status").filter({ hasText: "Linha ignorada" })).toBeVisible();
+  await expect(page.getByText(/Nada para revisar/)).toBeVisible();
+  // the toast can undo it: the line comes back, and is ignored again for good
+  await page.getByRole("button", { name: "Desfazer" }).click();
+  await page.getByRole("button", { name: /TARIFA BANCARIA/ }).click();
+  await decision.getByRole("button", { name: "Ignorar" }).click();
   await expect(page.getByText(/Nada para revisar/)).toBeVisible();
 
   await page.getByRole("link", { name: /Lançamentos/ }).first().click();
