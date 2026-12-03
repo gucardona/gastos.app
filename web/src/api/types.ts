@@ -15,6 +15,8 @@ export interface Wallet {
   role: Role;
   splittingEnabled: boolean;
   ownerName: string;
+  /** The month (YYYY-MM) the balance starts carrying into the next one; null when it does not carry. */
+  carryFrom?: string | null;
 }
 
 export interface Me {
@@ -116,6 +118,8 @@ export interface Summary {
   byCategory: { categoryId: number; kind: Kind; cents: number; budgetCents: number | null }[];
   byEssentiality: Record<string, number>;
   previous: { incomeCents: number; expenseCents: number };
+  /** The balance carried from the months before; null when the wallet does not carry or the month is before the start. */
+  carriedCents?: number | null;
   memberBalances?: { userId: number; netCents: number }[];
   suggestedSettlements?: Transfer[];
   /** Projection of the month's recurring entries still to come; the totals above are realized only. */

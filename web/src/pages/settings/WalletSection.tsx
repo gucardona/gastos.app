@@ -12,6 +12,7 @@ export function WalletSection() {
   const owner = wallet.role === "owner";
   const rename = useAction();
   const toggle = useAction();
+  const carry = useAction();
   const remove = useAction();
   const [name, setName] = useState(wallet.name);
   const [creating, setCreating] = useState(false);
@@ -31,7 +32,14 @@ export function WalletSection() {
         />
       </ListGroup>
       <p className="muted lead">Mostra quem pagou, a divisão e o acerto entre vocês.</p>
-      {(rename.error || toggle.error) && <p className="error" role="alert">{rename.error || toggle.error}</p>}
+      <ListGroup>
+        <ListRow
+          label="Levar o saldo para o mês seguinte"
+          trailing={<Switch checked={Boolean(wallet.carryFrom)} disabled={!owner || carry.busy} label="Levar o saldo para o mês seguinte" onChange={(v) => void carry.run(() => api.patch(`/wallets/${wallet.id}`, { carryBalance: v }), v ? "Saldo acumulado ligado" : "Saldo acumulado desligado")} />}
+        />
+      </ListGroup>
+      <p className="muted lead">A sobra ou a falta de cada mês passa para o seguinte, a partir do mês em que você ligar. A visão geral mostra o saldo do mês e o acumulado.</p>
+      {(rename.error || toggle.error || carry.error) && <p className="error" role="alert">{rename.error || toggle.error || carry.error}</p>}
 
       <button type="button" className="btn ghost full" onClick={() => setCreating(true)}>Nova carteira</button>
       <Sheet open={creating} onClose={() => setCreating(false)} label="Nova carteira">

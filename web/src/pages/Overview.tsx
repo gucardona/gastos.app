@@ -48,6 +48,8 @@ function Content({ month, summary, txs }: { month: string; summary: NonNullable<
   const realized = txs.filter((t) => isPaid(t, now)); // dated (on a card: due) after today is still to come: it shows in Próximos
   const empty = realized.length === 0 && summary.byCategory.length === 0 && summary.upcoming.length === 0;
   const forecast = summary.balanceCents + summary.upcomingIncomeCents - summary.upcomingExpenseCents;
+  const carried = summary.carriedCents ?? null; // null: the wallet does not carry the balance into this month
+  const accumulated = carried === null ? 0 : carried + summary.balanceCents;
 
   return (
     <>
@@ -57,8 +59,12 @@ function Content({ month, summary, txs }: { month: string; summary: NonNullable<
           <p className={`balance num ${summary.balanceCents < 0 ? "negative" : ""}`}>
             <span className="cur">R$</span>{reais}<span className="cents">,{cents}</span>
           </p>
+          {carried !== null && (
+            <p className="forecast">Acumulado: <b className={`num ${accumulated < 0 ? "negative" : ""}`}>{formatBRL(accumulated)}</b>{carried !== 0 && ` (${formatBRL(carried)} vindo dos meses anteriores)`}</p>
+          )}
           {summary.upcoming.length > 0 && (
-            <p className="forecast">Previsto para o fim do mês: <b className={`num ${forecast < 0 ? "negative" : ""}`}>{formatBRL(forecast)}</b></p>
+            <p className="forecast">Previsto para o fim do mês: <b className={`num ${forecast < 0 ? "negative" : ""}`}>{formatBRL(forecast)}</b>
+              {carried !== null && <>, acumulado <b className={`num ${forecast + carried < 0 ? "negative" : ""}`}>{formatBRL(forecast + carried)}</b></>}</p>
           )}
         </div>
         <Flows income={summary.incomeCents} expense={summary.expenseCents} toReceive={summary.upcomingIncomeCents} toPay={summary.upcomingExpenseCents} />

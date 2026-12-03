@@ -16,12 +16,14 @@ type WalletDTO struct { //nolint:revive // moved unchanged, see docs/security.md
 	Role             string `json:"role"`
 	SplittingEnabled bool   `json:"splittingEnabled"`
 	OwnerName        string `json:"ownerName"`
+	// CarryFrom is the month (YYYY-MM) the balance starts carrying into the next month, or nil when that is off.
+	CarryFrom *string `json:"carryFrom"`
 }
 
 // WalletsFor returns the wallets userID is a member of.
 func (s *Handler) WalletsFor(ctx context.Context, userID int64) ([]WalletDTO, error) {
 	rows, err := s.DB.QueryContext(ctx, `
-		SELECT w.id, w.name, me.role, w.splitting_enabled, u.name
+		SELECT w.id, w.name, me.role, w.splitting_enabled, u.name, w.carry_from
 		FROM wallets w
 		JOIN wallet_members me ON me.wallet_id = w.id AND me.user_id = ?
 		JOIN wallet_members ow ON ow.wallet_id = w.id AND ow.role = 'owner'
@@ -34,7 +36,7 @@ func (s *Handler) WalletsFor(ctx context.Context, userID int64) ([]WalletDTO, er
 	out := []WalletDTO{}
 	for rows.Next() {
 		var d WalletDTO
-		if err := rows.Scan(&d.ID, &d.Name, &d.Role, &d.SplittingEnabled, &d.OwnerName); err != nil {
+		if err := rows.Scan(&d.ID, &d.Name, &d.Role, &d.SplittingEnabled, &d.OwnerName, &d.CarryFrom); err != nil {
 			return nil, err
 		}
 		out = append(out, d)
@@ -46,12 +48,12 @@ func (s *Handler) WalletsFor(ctx context.Context, userID int64) ([]WalletDTO, er
 func (s *Handler) walletByID(ctx context.Context, userID, walletID int64) (WalletDTO, error) {
 	var d WalletDTO
 	err := s.DB.QueryRowContext(ctx, `
-		SELECT w.id, w.name, me.role, w.splitting_enabled, u.name
+		SELECT w.id, w.name, me.role, w.splitting_enabled, u.name, w.carry_from
 		FROM wallets w
 		JOIN wallet_members me ON me.wallet_id = w.id AND me.user_id = ?
 		JOIN wallet_members ow ON ow.wallet_id = w.id AND ow.role = 'owner'
 		JOIN users u ON u.id = ow.user_id
-		WHERE w.id = ?`, userID, walletID).Scan(&d.ID, &d.Name, &d.Role, &d.SplittingEnabled, &d.OwnerName)
+		WHERE w.id = ?`, userID, walletID).Scan(&d.ID, &d.Name, &d.Role, &d.SplittingEnabled, &d.OwnerName, &d.CarryFrom)
 	return d, err
 }
 
@@ -119,16 +121,17 @@ func (s *Handler) createWallet(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// updateWallet handles PATCH /api/wallets/{walletID}: name and splitting, owner only.
+// updateWallet handles PATCH /api/wallets/{walletID}: name, splitting and carrying the balance, owner only.
 func (s *Handler) updateWallet(w http.ResponseWriter, r *http.Request) error {
 	var in struct {
 		Name             *string `json:"name"`
 		SplittingEnabled *bool   `json:"splittingEnabled"`
+		CarryBalance     *bool   `json:"carryBalance"`
 	}
 	if err := httpx.Decode(w, r, &in); err != nil {
 		return err
 	}
-	if in.Name == nil && in.SplittingEnabled == nil {
+	if in.Name == nil && in.SplittingEnabled == nil && in.CarryBalance == nil {
 		return httpx.ErrBadRequest("Nenhuma alteração informada")
 	}
 	walletID := httpx.WalletIDFrom(r.Context())
@@ -146,6 +149,11 @@ func (s *Handler) updateWallet(w http.ResponseWriter, r *http.Request) error {
 	if in.SplittingEnabled != nil {
 		if _, err := s.DB.ExecContext(r.Context(), `UPDATE wallets SET splitting_enabled = ? WHERE id = ?`,
 			*in.SplittingEnabled, walletID); err != nil {
+			return err
+		}
+	}
+	if in.CarryBalance != nil {
+		if err := s.setCarry(r.Context(), walletID, *in.CarryBalance); err != nil {
 			return err
 		}
 	}
@@ -171,4 +179,15 @@ func (s *Handler) deleteWallet(w http.ResponseWriter, r *http.Request) error {
 	s.NotifyUsers(members...)
 	w.WriteHeader(http.StatusNoContent)
 	return nil
+}
+
+// setCarry turns carrying the balance on, starting in the current month unless it is on already, or off.
+func (s *Handler) setCarry(ctx context.Context, walletID int64, on bool) error {
+	if !on {
+		_, err := s.DB.ExecContext(ctx, `UPDATE wallets SET carry_from = NULL WHERE id = ?`, walletID)
+		return err
+	}
+	month := s.Now().In(s.Cfg.Location).Format("2006-01")
+	_, err := s.DB.ExecContext(ctx, `UPDATE wallets SET carry_from = COALESCE(carry_from, ?) WHERE id = ?`, month, walletID)
+	return err
 }

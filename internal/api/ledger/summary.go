@@ -43,6 +43,8 @@ type summaryDTO struct {
 	ByCategory        []categoryTotal  `json:"byCategory"`
 	ByEssentiality    map[string]int64 `json:"byEssentiality"`
 	Previous          MonthTotals      `json:"previous"`
+	// CarriedCents is the balance carried from the months before, or nil when the wallet does not carry or month is before the start.
+	CarriedCents *int64 `json:"carriedCents"`
 	// Only present when splitting is enabled on the wallet.
 	MemberBalances       any `json:"memberBalances,omitempty"`
 	SuggestedSettlements any `json:"suggestedSettlements,omitempty"`
@@ -99,6 +101,21 @@ func (s *Handler) totals(ctx context.Context, walletID int64, month, today strin
 	return m, rows.Err()
 }
 
+// carried returns the realized balance of the wallet's months from its carry start up to the one before month, or
+// nil when the wallet does not carry or month is before the start. A card purchase counts in its invoice's month.
+func (s *Handler) carried(ctx context.Context, walletID int64, month, today string) (*int64, error) {
+	var from sql.NullString
+	var sum int64
+	err := s.DB.QueryRowContext(ctx, `
+		SELECT w.carry_from, COALESCE((SELECT SUM(CASE t.kind WHEN 'income' THEN t.amount_cents ELSE -t.amount_cents END)
+			FROM transactions t WHERE t.wallet_id = w.id AND t.month >= w.carry_from AND t.month < ? AND COALESCE(t.invoice_due, t.date) <= ?), 0)
+		FROM wallets w WHERE w.id = ?`, month, today, walletID).Scan(&from, &sum)
+	if err != nil || !from.Valid || month < from.String {
+		return nil, err
+	}
+	return &sum, nil
+}
+
 // summary handles GET /summary?month=YYYY-MM.
 func (s *Handler) summary(w http.ResponseWriter, r *http.Request) error {
 	ctx, walletID := r.Context(), httpx.WalletIDFrom(r.Context())
@@ -128,6 +145,9 @@ func (s *Handler) summary(w http.ResponseWriter, r *http.Request) error {
 		ByCategory:     []categoryTotal{},
 	}
 
+	if out.CarriedCents, err = s.carried(ctx, walletID, month, today); err != nil {
+		return err
+	}
 	nowMonth := now.Format("2006-01")
 	days := int64(0)
 	switch {
