@@ -169,7 +169,7 @@ func (s *Handler) register(w http.ResponseWriter, r *http.Request) error {
 				return err
 			}
 		}
-		_, err = wallet.CreateWallet(r.Context(), tx, "Pessoal", userID, false)
+		_, err = wallet.CreateWallet(r.Context(), tx, "Pessoal", userID, false, s.Now().In(s.Cfg.Location).Format("2006-01"))
 		return err
 	})
 	if err != nil {

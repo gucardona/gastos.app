@@ -25,6 +25,7 @@ func TestCarriedBalance(t *testing.T) {
 	apitest.Purchase(c, "expense", "2026-11-22", card.ID) // December's invoice, due 2026-12-27
 	carried := func(month string) *int64 { t.Helper(); return getSummary(c, month).CarriedCents }
 
+	c.Do("PATCH", c.WPath(""), map[string]any{"carryBalance": false}, 200, nil)
 	if got := carried("2026-11"); got != nil {
 		t.Fatalf("off: %d", *got)
 	}
