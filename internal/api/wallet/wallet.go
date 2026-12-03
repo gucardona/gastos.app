@@ -57,11 +57,12 @@ func (s *Handler) walletByID(ctx context.Context, userID, walletID int64) (Walle
 	return d, err
 }
 
-// CreateWallet inserts the wallet, the owner and the defaults (categories and payment methods).
-func CreateWallet(ctx context.Context, q httpx.Querier, name string, ownerID int64, splitting bool) (int64, error) {
+// CreateWallet inserts the wallet, the owner and the defaults (categories and payment methods). The wallet carries its
+// balance from carryFrom (YYYY-MM), normally the month it is created.
+func CreateWallet(ctx context.Context, q httpx.Querier, name string, ownerID int64, splitting bool, carryFrom string) (int64, error) {
 	var id int64
-	if err := q.QueryRowContext(ctx, `INSERT INTO wallets (name, splitting_enabled) VALUES (?, ?) RETURNING id`,
-		name, splitting).Scan(&id); err != nil {
+	if err := q.QueryRowContext(ctx, `INSERT INTO wallets (name, splitting_enabled, carry_from) VALUES (?, ?, ?) RETURNING id`,
+		name, splitting, carryFrom).Scan(&id); err != nil {
 		return 0, err
 	}
 	if _, err := q.ExecContext(ctx, `INSERT INTO wallet_members (wallet_id, user_id, role) VALUES (?, ?, 'owner')`,
@@ -106,7 +107,7 @@ func (s *Handler) createWallet(w http.ResponseWriter, r *http.Request) error {
 	userID := httpx.UserIDFrom(r.Context())
 	var id int64
 	err := s.InTx(r.Context(), func(tx *sql.Tx) (err error) {
-		id, err = CreateWallet(r.Context(), tx, in.Name, userID, in.SplittingEnabled)
+		id, err = CreateWallet(r.Context(), tx, in.Name, userID, in.SplittingEnabled, s.Now().In(s.Cfg.Location).Format("2006-01"))
 		return err
 	})
 	if err != nil {

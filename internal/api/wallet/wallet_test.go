@@ -183,7 +183,8 @@ func TestCreateWalletValidation(t *testing.T) {
 	}
 }
 
-// Turning the carry on starts it in the current month; turning it on again keeps that start, and off clears it.
+// A new wallet carries from the month it is created; turning the carry on again keeps that start, off clears it,
+// and on after off starts in the current month.
 func TestCarryBalanceSetting(t *testing.T) {
 	app := apitest.New(t)
 	loc := app.Server().Cfg.Location
@@ -192,8 +193,8 @@ func TestCarryBalanceSetting(t *testing.T) {
 	var w wallet.WalletDTO
 
 	ana.Do("PATCH", ana.WPath(""), map[string]any{"name": "Casa"}, 200, &w)
-	if w.CarryFrom != nil {
-		t.Fatalf("off by default: %+v", w)
+	if w.CarryFrom == nil || *w.CarryFrom != "2026-12" {
+		t.Fatalf("on by default from the sign-up month: %v", w.CarryFrom)
 	}
 	ana.Do("PATCH", ana.WPath(""), map[string]any{"carryBalance": true}, 200, &w)
 	if w.CarryFrom == nil || *w.CarryFrom != "2026-12" {
@@ -216,5 +217,10 @@ func TestCarryBalanceSetting(t *testing.T) {
 	ana.Do("GET", "/api/wallets", nil, 200, &list)
 	if list[0].CarryFrom == nil || *list[0].CarryFrom != "2027-01" {
 		t.Fatalf("the list carries it too: %+v", list[0])
+	}
+	var created wallet.WalletDTO
+	ana.Do("POST", "/api/wallets", map[string]any{"name": "Viagem"}, 201, &created)
+	if created.CarryFrom == nil || *created.CarryFrom != "2027-01" {
+		t.Fatalf("a created wallet is on from this month: %v", created.CarryFrom)
 	}
 }
