@@ -8,6 +8,7 @@ Entries marked *reconstructed* were written later from the git history, because 
 
 | Date | Decision | Where |
 |---|---|---|
+| 2026-12-03 | The owner picks the month the balance carries from. The default, `first`, is the wallet's first month with a transaction, read when the balance is computed so older imports move it back; migration 0012 moved the 2026-12 default to it. Replaces the start month of the two lines below. | [spec](superpowers/specs/2026-12-03-carry-start-design.md), #89 |
 | 2026-12-03 | Carrying the balance is on by default: a new wallet carries from the month it is created, and migration 0011 turned it on from 2026-12 for every wallet that had it off. Replaces the "off by default" part of the line below. | #87 |
 | 2026-12-03 | A wallet can carry each month's balance into the next, from the month the owner turns it on; the Overview shows the month's balance and the accumulated one. The carry is computed, not posted. | [spec](superpowers/specs/2026-12-03-carry-balance-design.md), #85 |
 | 2026-12-03 | CI builds the production binary for linux/arm64, the VPS architecture. The amd64 binary only ran there through a qemu binfmt handler that has since gone. | `.github/workflows/ci.yml` |

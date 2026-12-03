@@ -18,7 +18,7 @@ func TestCarriedBalance(t *testing.T) {
 	c.Do("GET", c.WPath("/payment-methods"), nil, 200, &methods)
 	pix := methods[0].ID
 
-	apitest.Purchase(c, "income", "2026-09-10", pix) // before the start: never carried
+	apitest.Purchase(c, "income", "2026-09-10", pix) // before the picked start: carried only from the first month
 	apitest.Purchase(c, "income", "2026-10-03", pix)
 	apitest.Purchase(c, "expense", "2026-11-04", pix)
 	apitest.Purchase(c, "expense", "2026-11-05", pix)
@@ -29,9 +29,7 @@ func TestCarriedBalance(t *testing.T) {
 	if got := carried("2026-11"); got != nil {
 		t.Fatalf("off: %d", *got)
 	}
-	at(2026, 10, 10)
-	c.Do("PATCH", c.WPath(""), map[string]any{"carryBalance": true}, 200, nil)
-	at(2026, 12, 5)
+	c.Do("PATCH", c.WPath(""), map[string]any{"carryFrom": "2026-10"}, 200, nil)
 
 	tests := []struct {
 		month string
@@ -52,6 +50,32 @@ func TestCarriedBalance(t *testing.T) {
 	at(2026, 12, 27)
 	if got := carried("2027-01"); got == nil || *got != -17400 {
 		t.Errorf("after the invoice is due: %v", deref(got))
+	}
+
+	// from the first month with data, which moves back when older data arrives
+	c.Do("PATCH", c.WPath(""), map[string]any{"carryFrom": "first"}, 200, nil)
+	if got := carried("2026-11"); got == nil || *got != 17400 {
+		t.Errorf("first, 2026-11: %v", deref(got))
+	}
+	if got := carried("2026-08"); got != nil {
+		t.Errorf("first, before any data: %v", deref(got))
+	}
+	apitest.Purchase(c, "income", "2026-08-01", pix)
+	if got := carried("2026-11"); got == nil || *got != 26100 {
+		t.Errorf("first after an older income: %v", deref(got))
+	}
+	var list []struct{ FirstMonth *string }
+	c.Do("GET", "/api/wallets", nil, 200, &list)
+	if list[0].FirstMonth == nil || *list[0].FirstMonth != "2026-08" {
+		t.Errorf("firstMonth: %+v", list[0])
+	}
+}
+
+// A wallet with no data and the default start carries nothing, rather than nothing to show.
+func TestCarriedWithoutData(t *testing.T) {
+	c, _ := cardApp(t)
+	if got := getSummary(c, "2026-12").CarriedCents; got == nil || *got != 0 {
+		t.Fatalf("got %v, want 0", deref(got))
 	}
 }
 

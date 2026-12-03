@@ -1,6 +1,7 @@
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
+import { addMonths, monthLabel, monthOf, today } from "../../lib/dates";
 import { appCtx, bodyOf, mockFetch, renderApp, wallet } from "../../test/fixtures";
 import { WalletSection } from "./WalletSection";
 
@@ -48,6 +49,39 @@ describe("Wallet screen", () => {
     ok();
     renderApp(<WalletSection />, appCtx({ wallet: { ...wallet, carryFrom: "2026-12" } }));
     expect(screen.getByRole("switch", { name: "Levar o saldo para o mês seguinte" }).getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("the start row is hidden while the wallet does not carry", () => {
+    ok();
+    renderApp(<WalletSection />);
+    expect(screen.queryByRole("button", { name: /Acumular a partir de/ })).toBeNull();
+  });
+
+  it("picks the month the balance carries from, among the months with data", async () => {
+    const now = monthOf(today());
+    const first = addMonths(now, -2);
+    const fetch = ok();
+    const user = userEvent.setup();
+    renderApp(<WalletSection />, appCtx({ wallet: { ...wallet, carryFrom: "first", firstMonth: first } }));
+    await user.click(screen.getByRole("button", { name: "Acumular a partir de Desde o primeiro lançamento" }));
+    for (const m of [now, addMonths(now, -1), first]) expect(screen.getByRole("button", { name: monthLabel(m) })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: monthLabel(addMonths(first, -1)) })).toBeNull();
+    expect(screen.getByRole("button", { name: /Desde o primeiro lançamento/, pressed: true })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: monthLabel(first) }));
+    await waitFor(() => expect(writes(fetch)).toHaveLength(1));
+    expect(bodyAt(fetch)).toEqual({ carryFrom: first });
+  });
+
+  it("shows a picked month on the start row", () => {
+    ok();
+    renderApp(<WalletSection />, appCtx({ wallet: { ...wallet, carryFrom: "2026-10", firstMonth: "2026-08" } }));
+    expect(screen.getByRole("button", { name: `Acumular a partir de ${monthLabel("2026-10")}` })).toBeTruthy();
+  });
+
+  it("a reader sees the start but cannot change it", () => {
+    ok();
+    renderApp(<WalletSection />, appCtx({ wallet: { ...wallet, role: "editor", carryFrom: "first" } }));
+    expect(screen.getByRole("button", { name: /Acumular a partir de/ }).hasAttribute("disabled")).toBe(true);
   });
 
   it("creates a new wallet from a sheet and starts using it", async () => {

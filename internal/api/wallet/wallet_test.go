@@ -2,7 +2,6 @@ package wallet_test
 
 import (
 	"testing"
-	"time"
 
 	"gastos/internal/api/apitest"
 	"gastos/internal/api/httpx"
@@ -183,44 +182,43 @@ func TestCreateWalletValidation(t *testing.T) {
 	}
 }
 
-// A new wallet carries from the month it is created; turning the carry on again keeps that start, off clears it,
-// and on after off starts in the current month.
+// A new wallet carries from its first month with data. The owner picks a month or "first"; off clears it, and on
+// after off starts from the first month again.
 func TestCarryBalanceSetting(t *testing.T) {
 	app := apitest.New(t)
-	loc := app.Server().Cfg.Location
-	app.SetNow(func() time.Time { return time.Date(2026, 12, 30, 12, 0, 0, 0, loc) })
 	ana := app.Register("Ana", "ana@example.com")
 	var w wallet.WalletDTO
+	is := func(want string) {
+		t.Helper()
+		if w.CarryFrom == nil || *w.CarryFrom != want {
+			t.Fatalf("carryFrom = %v, want %s", w.CarryFrom, want)
+		}
+	}
 
 	ana.Do("PATCH", ana.WPath(""), map[string]any{"name": "Casa"}, 200, &w)
-	if w.CarryFrom == nil || *w.CarryFrom != "2026-12" {
-		t.Fatalf("on by default from the sign-up month: %v", w.CarryFrom)
+	is("first")
+	if w.FirstMonth != nil {
+		t.Fatalf("no data, no first month: %v", *w.FirstMonth)
 	}
+	ana.Do("PATCH", ana.WPath(""), map[string]any{"carryFrom": "2026-10"}, 200, &w)
+	is("2026-10")
 	ana.Do("PATCH", ana.WPath(""), map[string]any{"carryBalance": true}, 200, &w)
-	if w.CarryFrom == nil || *w.CarryFrom != "2026-12" {
-		t.Fatalf("starts this month: %v", w.CarryFrom)
-	}
-	app.SetNow(func() time.Time { return time.Date(2027, 1, 2, 12, 0, 0, 0, loc) })
-	ana.Do("PATCH", ana.WPath(""), map[string]any{"carryBalance": true}, 200, &w)
-	if w.CarryFrom == nil || *w.CarryFrom != "2026-12" {
-		t.Fatalf("on again keeps the start: %v", w.CarryFrom)
-	}
+	is("2026-10")
 	ana.Do("PATCH", ana.WPath(""), map[string]any{"carryBalance": false}, 200, &w)
 	if w.CarryFrom != nil {
 		t.Fatalf("off clears it: %v", *w.CarryFrom)
 	}
 	ana.Do("PATCH", ana.WPath(""), map[string]any{"carryBalance": true}, 200, &w)
-	if w.CarryFrom == nil || *w.CarryFrom != "2027-01" {
-		t.Fatalf("on after off starts again: %v", w.CarryFrom)
-	}
-	var list []wallet.WalletDTO
-	ana.Do("GET", "/api/wallets", nil, 200, &list)
-	if list[0].CarryFrom == nil || *list[0].CarryFrom != "2027-01" {
-		t.Fatalf("the list carries it too: %+v", list[0])
+	is("first")
+	ana.Do("PATCH", ana.WPath(""), map[string]any{"carryBalance": false}, 200, &w)
+	ana.Do("PATCH", ana.WPath(""), map[string]any{"carryFrom": "first"}, 200, &w)
+	is("first")
+	for _, bad := range []string{"2026-13", "x", "", "2026-1"} {
+		ana.Do("PATCH", ana.WPath(""), map[string]any{"carryFrom": bad}, 400, nil)
 	}
 	var created wallet.WalletDTO
 	ana.Do("POST", "/api/wallets", map[string]any{"name": "Viagem"}, 201, &created)
-	if created.CarryFrom == nil || *created.CarryFrom != "2027-01" {
-		t.Fatalf("a created wallet is on from this month: %v", created.CarryFrom)
+	if created.CarryFrom == nil || *created.CarryFrom != "first" {
+		t.Fatalf("a created wallet carries from its first month: %v", created.CarryFrom)
 	}
 }
