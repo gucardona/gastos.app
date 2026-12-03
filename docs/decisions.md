@@ -8,6 +8,7 @@ Entries marked *reconstructed* were written later from the git history, because 
 
 | Date | Decision | Where |
 |---|---|---|
+| 2026-12-03 | A wallet can carry each month's balance into the next, from the month the owner turns it on; the Overview shows the month's balance and the accumulated one. The carry is computed, not posted. | [spec](superpowers/specs/2026-12-03-carry-balance-design.md), #85 |
 | 2026-12-03 | CI builds the production binary for linux/arm64, the VPS architecture. The amd64 binary only ran there through a qemu binfmt handler that has since gone. | `.github/workflows/ci.yml` |
 | 2026-12-02 | The inbox can link look-alikes and ignore unsuggested lines in bulk, skip a line, and undo an ignore (a restore route moves ignored lines back to pending). Accepting says the month the transaction counts in. | [spec](superpowers/specs/2026-12-02-inbox-review-design.md), #81 |
 

@@ -27,6 +27,35 @@ const ticks = (container: HTMLElement) => Array.from(container.querySelectorAll(
 const daysIn = (month: string) => Number(monthRange(month).to.slice(8));
 
 describe("Overview: numbers", () => {
+  it("without carrying, there is no accumulated balance", async () => {
+    serve(summary(), [tx()]);
+    renderApp(<Overview />);
+    await screen.findByText("4.376");
+    expect(screen.queryByText(/Acumulado/)).toBeNull();
+  });
+
+  it("carrying, it adds the accumulated balance and what came from the months before", async () => {
+    serve(summary({ carriedCents: 100000 }), [tx()]);
+    renderApp(<Overview />);
+    const line = await screen.findByText(/Acumulado/);
+    expect(line.textContent).toMatch(/^Acumulado: R\$\s5\.376,60 \(R\$\s1\.000,00 vindo dos meses anteriores\)$/);
+    expect(line.querySelector(".negative")).toBeNull();
+  });
+
+  it("in the first month nothing came from before, so only the accumulated balance shows", async () => {
+    serve(summary({ carriedCents: 0 }), [tx()]);
+    renderApp(<Overview />);
+    expect((await screen.findByText(/Acumulado/)).textContent).toMatch(/^Acumulado: R\$\s4\.376,60$/);
+  });
+
+  it("a deficit carried from before makes the accumulated balance red", async () => {
+    serve(summary({ carriedCents: -500000 }), [tx()]);
+    renderApp(<Overview />);
+    const line = await screen.findByText(/Acumulado/);
+    expect(line.textContent).toMatch(/-R\$\s623,40.*-R\$\s5\.000,00 vindo/);
+    expect(line.querySelector(".num")!.className).toContain("negative");
+  });
+
   it("splits reais and cents in the balance and shows income and expenses", async () => {
     serve(summary(), [tx()]);
     renderApp(<Overview />);
@@ -436,6 +465,13 @@ describe("Overview: what is still to come", () => {
     const forecast = screen.getByText(/Previsto para o fim do mês/);
     expect(forecast.textContent).toMatch(/R\$\s9\.286,70/); // 4.376,60 + 5.000,00 − 89,90
     expect(forecast.querySelector(".negative")).toBeNull();
+  });
+
+  it("carrying, the forecast also says the accumulated one", async () => {
+    serve({ ...ahead, carriedCents: 100000 }, [tx()]);
+    renderApp(<Overview />);
+    const forecast = await screen.findByText(/Previsto para o fim do mês/);
+    expect(forecast.textContent).toMatch(/R\$\s9\.286,70, acumulado R\$\s10\.286,70$/);
   });
 
   it("only the side that has something upcoming gets a line; a negative forecast is red", async () => {

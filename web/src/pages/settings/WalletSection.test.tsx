@@ -33,6 +33,23 @@ describe("Wallet screen", () => {
     expect(bodyAt(fetch)).toEqual({ splittingEnabled: true });
   });
 
+  it("turns carrying the balance on, and shows it on when the wallet carries", async () => {
+    const fetch = ok();
+    const user = userEvent.setup();
+    renderApp(<WalletSection />);
+    const toggle = screen.getByRole("switch", { name: "Levar o saldo para o mês seguinte" });
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    await user.click(toggle);
+    await waitFor(() => expect(writes(fetch)).toHaveLength(1));
+    expect(bodyAt(fetch)).toEqual({ carryBalance: true });
+  });
+
+  it("a wallet that carries shows the switch on", () => {
+    ok();
+    renderApp(<WalletSection />, appCtx({ wallet: { ...wallet, carryFrom: "2026-12" } }));
+    expect(screen.getByRole("switch", { name: "Levar o saldo para o mês seguinte" }).getAttribute("aria-checked")).toBe("true");
+  });
+
   it("creates a new wallet from a sheet and starts using it", async () => {
     const created = { ...wallet, id: 9, name: "Viagem" };
     const ctx = appCtx();
