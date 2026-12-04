@@ -106,10 +106,15 @@ func (s *Handler) totals(ctx context.Context, walletID int64, month, today strin
 func (s *Handler) carried(ctx context.Context, walletID int64, month, today string) (*int64, error) {
 	var from sql.NullString
 	var sum int64
+	// 'first' is the first month with a transaction, or the shown month when there is none, which carries 0
 	err := s.DB.QueryRowContext(ctx, `
-		SELECT w.carry_from, COALESCE((SELECT SUM(CASE t.kind WHEN 'income' THEN t.amount_cents ELSE -t.amount_cents END)
-			FROM transactions t WHERE t.wallet_id = w.id AND t.month >= w.carry_from AND t.month < ? AND COALESCE(t.invoice_due, t.date) <= ?), 0)
-		FROM wallets w WHERE w.id = ?`, month, today, walletID).Scan(&from, &sum)
+		WITH w AS (
+			SELECT id, CASE carry_from WHEN 'first' THEN COALESCE((SELECT MIN(month) FROM transactions WHERE wallet_id = wallets.id), ?)
+				ELSE carry_from END AS start
+			FROM wallets WHERE id = ?)
+		SELECT w.start, COALESCE((SELECT SUM(CASE t.kind WHEN 'income' THEN t.amount_cents ELSE -t.amount_cents END)
+			FROM transactions t WHERE t.wallet_id = w.id AND t.month >= w.start AND t.month < ? AND COALESCE(t.invoice_due, t.date) <= ?), 0)
+		FROM w`, month, walletID, month, today).Scan(&from, &sum)
 	if err != nil || !from.Valid || month < from.String {
 		return nil, err
 	}

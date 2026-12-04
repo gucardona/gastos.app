@@ -15,8 +15,10 @@ export interface Wallet {
   role: Role;
   splittingEnabled: boolean;
   ownerName: string;
-  /** The month (YYYY-MM) the balance starts carrying into the next one; null when it does not carry. */
+  /** The month (YYYY-MM) the balance starts carrying into the next one, "first" for the first month with data, null when it does not carry. */
   carryFrom?: string | null;
+  /** The month of the wallet's first transaction, null when it has none. */
+  firstMonth?: string | null;
 }
 
 export interface Me {

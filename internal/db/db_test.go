@@ -119,8 +119,8 @@ func TestOpenCreatesFullSchema(t *testing.T) {
 	}
 	var v, col int
 	d.QueryRow(`PRAGMA user_version`).Scan(&v)
-	if v != latestVersion() || v != 11 {
-		t.Errorf("user_version = %d, want latest %d (11)", v, latestVersion())
+	if v != latestVersion() || v != 12 {
+		t.Errorf("user_version = %d, want latest %d (12)", v, latestVersion())
 	}
 	d.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('wallet_members') WHERE name = 'default_share_bp'`).Scan(&col)
 	if col != 1 {
@@ -269,15 +269,15 @@ func TestOpenUpgradesVersion4InPlace(t *testing.T) {
 	defer d.Close()
 	var v int
 	d.QueryRow(`PRAGMA user_version`).Scan(&v)
-	if v != 11 {
-		t.Fatalf("user_version = %d, want 11", v)
+	if v != 12 {
+		t.Fatalf("user_version = %d, want 12", v)
 	}
 	for q, want := range map[string]int{
 		`SELECT COUNT(*) FROM users`:                                                               2,
 		`SELECT COUNT(*) FROM wallets`:                                                             1,
 		`SELECT COUNT(*) FROM wallet_members WHERE default_share_bp IS NULL`:                       2,
 		`SELECT COUNT(*) FROM wallet_members WHERE default_payment_method_id IS NULL`:              2,
-		`SELECT COUNT(*) FROM wallets WHERE carry_from = '2026-12'`:                                1,
+		`SELECT COUNT(*) FROM wallets WHERE carry_from = 'first'`:                                  1,
 		`SELECT COUNT(*) FROM ai_settings WHERE daily_limit_cents = 500 AND api_key_enc = x'0102'`: 1,
 		`SELECT COUNT(*) FROM chat_messages WHERE content = 'oi'`:                                  1,
 		`SELECT COUNT(*) FROM sqlite_master WHERE name IN ('recurrence_skips', 'transactions_remember_deleted_occurrence', 'settlements_remember_deleted_occurrence')`: 3,
@@ -417,7 +417,8 @@ func TestRollbackByDroppingTheColumnThenMigratesAgain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// undo 0011, 0010, 0009, 0008, 0007, 0006 and then 0005, newest first, as docs/assistant.md says
+	// undo 0012, 0011, 0010, 0009, 0008, 0007, 0006 and then 0005, newest first, as docs/assistant.md says
+	mustExec(t, raw, `UPDATE wallets SET carry_from = '2026-12' WHERE carry_from = 'first'; PRAGMA user_version=11;`)
 	mustExec(t, raw, `PRAGMA user_version=10;`)
 	mustExec(t, raw, `ALTER TABLE wallets DROP COLUMN carry_from; PRAGMA user_version=9;`)
 	mustExec(t, raw, `ALTER TABLE wallet_members DROP COLUMN default_payment_method_id; PRAGMA user_version=8;`)
@@ -465,7 +466,7 @@ func TestCardColumnsCheck(t *testing.T) {
 	}
 }
 
-// TestRollbackFrom8 runs the rollbacks (11 to 10, 10 to 9, 9 to 8, then 8 to 7) documented in docs/assistant.md, so it is known to work on a real database.
+// TestRollbackFrom8 runs the rollbacks (12 to 11, 11 to 10, 10 to 9, 9 to 8, then 8 to 7) documented in docs/assistant.md, so it is known to work on a real database.
 func TestRollbackFrom8(t *testing.T) {
 	path := filepath.Join(testutil.TempDir(t), "t.db")
 	seedV4(t, path)
@@ -477,7 +478,8 @@ func TestRollbackFrom8(t *testing.T) {
 	mustExec(t, d, `UPDATE transactions SET invoice_due = '2026-11-27'`)
 	mustExec(t, d, `UPDATE wallet_members SET default_payment_method_id = 1`)
 	mustExec(t, d, `UPDATE wallets SET carry_from = '2026-12'`)
-	mustExec(t, d, `PRAGMA user_version=10;
+	mustExec(t, d, `UPDATE wallets SET carry_from = '2026-12' WHERE carry_from = 'first'; PRAGMA user_version=11;
+		PRAGMA user_version=10;
 		ALTER TABLE wallets DROP COLUMN carry_from; PRAGMA user_version=9;
 		ALTER TABLE wallet_members DROP COLUMN default_payment_method_id; PRAGMA user_version=8;
 		DROP INDEX transactions_wallet_month; ALTER TABLE transactions DROP COLUMN month; ALTER TABLE transactions DROP COLUMN invoice_due;
