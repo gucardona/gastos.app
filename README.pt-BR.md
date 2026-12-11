@@ -105,4 +105,4 @@ Toda mudança começa numa issue e termina numa pull request que aponta para ela
 
 ## Licença
 
-Apache-2.0.
+AGPL-3.0-only, a partir de dezembro de 2026. As versões publicadas antes disso continuam sob Apache-2.0. Para uma licença comercial, fale com o autor.

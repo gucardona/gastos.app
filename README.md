@@ -105,4 +105,4 @@ Every change starts from an issue and ends in a pull request that links it (`Clo
 
 ## License
 
-Apache-2.0.
+AGPL-3.0-only, from December 2026. Versions published before that stay under Apache-2.0. For a commercial license, contact the author.
